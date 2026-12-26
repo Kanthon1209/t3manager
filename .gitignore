@@ -14,3 +14,10 @@ build/
 coverage/
 __pycache__/
 .DS_Store
+out/
+*.tsbuildinfo
+next-env.d.ts
+db_password
+release/
+*.tar.gz
+postgres_password

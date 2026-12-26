@@ -1,0 +1,65 @@
+name: t3-manager
+services:
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: manager
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ${RELEASE_DIR}/init-role.sh:/docker-entrypoint-initdb.d/10-role.sh:ro
+    secrets: [postgres_password, db_password]
+    networks: [database]
+    mem_limit: 224m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "manager", "-d", "manager"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  console:
+    image: alpine:3.20
+    command: ["/app/server"]
+    user: "65532:65532"
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set the public HTTPS origin}
+      PGHOST: database
+      PGDATABASE: manager
+      PGUSER: manager
+      PGSSLMODE: disable
+      DB_PASSWORD_FILE: /run/secrets/db_password
+    volumes:
+      - ${RELEASE_DIR:?Select a verified release}:/app:ro
+    secrets: [db_password]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+    pids_limit: 64
+    networks:
+      database: {}
+      ingress:
+        aliases: [t3-manager-console]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+secrets:
+  postgres_password:
+    file: ./postgres_password
+  db_password:
+    file: ./db_password
+volumes:
+  data:
+networks:
+  database:
+    internal: true
+  ingress:
+    name: t3-manager-ingress
+    internal: true

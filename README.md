@@ -1,11 +1,14 @@
 # T3 Manager
 
-在一个管理台里接入、访问和维护多台电脑上的 T3。首期支持 Windows 客户端。
+面向多台电脑的 T3 管理台。首版提供管理员登录、退出、会话过期和设备数量总览。现阶段尚未开放设备接入与远程操作。
 
-当前为设计阶段。本仓库包含需求、设计和开发计划，尚未发布可运行版本。
+| 目录 | 职责 |
+| --- | --- |
+| cmd/server | 服务入口、迁移和管理员初始化 |
+| internal | HTTP 接口、会话认证和数据库迁移 |
+| apps/frontend | Next.js 控制台，构建为静态资源 |
+| contracts | OpenAPI 契约 |
+| deployments | Compose 服务和反向代理模板 |
+| scripts | 检查、打包和部署 |
 
-- [产品范围与验收](docs/product/requirements.md)
-- [系统架构与信任边界](docs/architecture/overview.md)
-- [迭代计划](docs/planning/roadmap.md)
-- [发布与回退](docs/operations/release.md)
-- [开发约定](AGENTS.md)
+[开发指南](CONTRIBUTING.md) · [发布与回退](docs/operations/release.md) · [产品范围](docs/product/requirements.md) · [架构](docs/architecture/overview.md) · [计划](docs/planning/roadmap.md)

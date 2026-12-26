@@ -5,13 +5,13 @@
 | 组件 | 建议位置 | 职责 |
 | --- | --- | --- |
 | Next.js + TypeScript | apps/frontend | 登录、设备、监控和告警页面 |
-| Go + go-zero | apps/backend | 权限、配对、设备状态、网关授权、版本策略与审计 |
+| Go net/http | cmd/server、internal | 权限、配对、设备状态、网关授权、版本策略与审计 |
 | Go 客户端 | apps/agent | 管理本机 frpc，采集心跳和指标，执行已批准的组件更新 |
-| PostgreSQL | migrations | 管理平台独立数据库和低权限账号 |
+| PostgreSQL | internal/store | 管理平台独立数据库和低权限账号 |
 | OpenAPI | contracts | 接口定义及兼容性检查 |
-| Caddy、FRP | deploy | HTTPS、WSS、域名路由及隧道转发 |
+| Caddy、FRP | deployments | HTTPS、WSS、域名路由及隧道转发 |
 
-以上为规划目录，组件落地时再创建。管理平台单独构建和发布，可通过 Caddy 与其他应用共享 HTTPS 入口。管理服务不直接接触 Docker 管理套接字或完整 Caddy 配置。
+设备客户端为后续规划。首版由 Go 服务提供静态页面和同源接口。管理平台单独构建和发布，可通过 Caddy 与其他应用共享 HTTPS 入口。管理服务不直接接触 Docker 管理套接字或完整 Caddy 配置。
 
 ## 接入和访问
 

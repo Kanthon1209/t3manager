@@ -1,0 +1,85 @@
+openapi: 3.1.0
+info:
+  title: T3 Manager
+  version: 0.1.0
+paths:
+  /api/health:
+    get:
+      operationId: health
+      responses:
+        '200':
+          description: Console and database ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, version, revision]
+                properties:
+                  status: {type: string, const: ok}
+                  version: {type: string}
+                  revision: {type: string}
+        '503': {description: Not initialized or unavailable}
+  /api/session:
+    post:
+      operationId: login
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password, writeOnly: true}
+      responses:
+        '204':
+          description: Signed in
+          headers:
+            Set-Cookie:
+              schema: {type: string}
+        '400': {description: Invalid request}
+        '401': {description: Invalid credentials}
+        '403': {description: Origin rejected}
+        '415': {description: Expected JSON}
+        '429': {description: Try again later}
+        '503': {description: Service unavailable}
+    get:
+      operationId: currentSession
+      security: [{session: []}]
+      responses:
+        '200':
+          description: Active administrator session
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [username, expiresAt, devices, version]
+                properties:
+                  username: {type: string}
+                  expiresAt: {type: string, format: date-time}
+                  devices: {type: integer, minimum: 0}
+                  version: {type: string}
+        '401': {description: Session required}
+        '503': {description: Service unavailable}
+    delete:
+      operationId: logout
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      responses:
+        '204': {description: Signed out}
+        '403': {description: Origin rejected}
+        '503': {description: Service unavailable}
+components:
+  parameters:
+    Origin:
+      in: header
+      name: Origin
+      required: true
+      schema: {type: string, format: uri}
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-t3manager

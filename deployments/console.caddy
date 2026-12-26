@@ -1,0 +1,5 @@
+${CONSOLE_HOST} {
+    reverse_proxy t3-manager-console:8080 {
+        header_up X-Real-IP {remote_host}
+    }
+}
