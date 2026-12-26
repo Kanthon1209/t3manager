@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Kanthon1209/t3manager/internal/auth"
+	"github.com/Kanthon1209/t3manager/internal/gateway"
 	"github.com/Kanthon1209/t3manager/internal/server"
 	"github.com/Kanthon1209/t3manager/internal/store"
 )
@@ -24,6 +25,16 @@ var revision = "local"
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "version" {
 		fmt.Println(version, revision)
+		return
+	}
+	zone, err := gateway.Load(os.Getenv("WORKSPACE_ZONE"), "/relay/key")
+	if err != nil {
+		log.Fatal("Invalid workspace configuration")
+	}
+	if len(os.Args) == 2 && os.Args[1] == "relay" {
+		if zone == nil || gateway.Serve(zone) != nil {
+			log.Fatal("Relay stopped")
+		}
 		return
 	}
 	db, err := store.Open()
@@ -66,11 +77,24 @@ func main() {
 	if err != nil {
 		log.Fatal("Invalid gateway profiles")
 	}
+	if zone != nil {
+		for _, p := range profiles {
+			if zone.Prefix(p.Host) != "" || zone.Prefix(p.Gateway) != "" {
+				log.Fatal("Overlapping workspace zone")
+			}
+		}
+		permissions := &http.Server{Addr: ":8081", Handler: server.Permissions(db, zone), ReadHeaderTimeout: 3 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+		go func() {
+			if permissions.ListenAndServe() != nil {
+				log.Fatal("Authorization listener stopped")
+			}
+		}()
+	}
 	monitor := server.NewMonitor(os.Getenv("WORKSPACE_GATEWAY"))
-	s := &http.Server{Addr: ":8080", Handler: server.New(db, server.Options{Monitor: monitor, Profiles: profiles, Origin: origin, Web: web, Version: version, Revision: revision}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	s := &http.Server{Addr: ":8080", Handler: server.New(db, server.Options{Zone: zone, Monitor: monitor, Profiles: profiles, Origin: origin, Web: web, Version: version, Revision: revision}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	stop, done := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer done()
-	go monitor.Run(stop, db, profiles)
+	go monitor.Run(stop, db, profiles, zone)
 	go func() {
 		<-stop.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

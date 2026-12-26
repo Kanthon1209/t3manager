@@ -12,6 +12,7 @@ compose() {
     docker compose --project-directory "$PWD" -f "$RELEASE_DIR/compose.yaml" "$@"
 }
 compose config --quiet </dev/null
+if [[ ! -d relay ]]; then mkdir -m 755 relay; fi
 if [[ ! -d enrollment ]]; then mkdir -m 755 enrollment; fi
 # The release-specific init script mount changes path even when its content is identical.
 database_flags=()
@@ -30,7 +31,12 @@ compose run --rm -T --no-deps console /app/server migrate </dev/null
 if [[ ${2-} == --bootstrap ]]; then
     compose run --rm -T --no-deps console /app/server init-admin
 fi
-compose up -d --no-deps --wait --wait-timeout 80 console
+services=(console)
+if [[ -n $(compose config --format json console | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["console"]["environment"].get("WORKSPACE_ZONE") or "")') ]]; then
+    test -x relay/frps && test -s relay/key || exit 1
+    services+=(relay)
+fi
+compose up -d --no-deps --wait --wait-timeout 80 "${services[@]}"
 compose exec -T console /app/server version
 ln -s "$RELEASE_DIR" ".current-$$"
 mv -Tf ".current-$$" current

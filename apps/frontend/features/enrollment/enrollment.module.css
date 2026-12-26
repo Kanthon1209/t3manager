@@ -22,3 +22,16 @@
   border-radius: 9px; background: var(--ink); color: white; text-decoration: none; font-weight: 600;
 }
 .panel .workspace:hover { background: #333; }
+.form, .form label { display: grid; gap: 8px; min-width: 0; }
+.form { gap: 16px; }
+.form label { font-size: 14px; font-weight: 500; }
+.form input, .address {
+  background: white; min-width: 0; width: 100%; border-radius: 9px;
+  border: 1px solid var(--line); padding: 12px; font-size: 16px;
+}
+.form input:focus, .address:focus-within { outline: 2px solid var(--ink); outline-offset: 1px; }
+.address { display: flex; align-items: center; padding: 0 12px 0 0; }
+.address input, .address input:focus { border: 0; outline: none; }
+.address span { font-size: 14px; color: var(--muted); flex: 0 0 auto; max-width: 65%; }
+.panel .revoke { color: #a12b1b; }
+.form button:disabled { cursor: default; }

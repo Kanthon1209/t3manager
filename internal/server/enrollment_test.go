@@ -179,7 +179,7 @@ func TestEnrollment(t *testing.T) {
 	check(call("DELETE", path, form, true), 409)
 	check(call("POST", redeem, proof, false), 202)
 	s := server{Options: opts, db: db}
-	s.enrollment.pending = map[string]grant{p.Host: {code, time.Now().Add(-time.Second)}}
+	s.enrollment.pending = map[string]grant{p.Host: {code: code, until: time.Now().Add(-time.Second)}}
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", redeem, strings.NewReader(proof))
 	r.Header.Set("Content-Type", "application/json")

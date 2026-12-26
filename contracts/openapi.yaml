@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: T3 Manager
-  version: 0.5.0
+  version: 0.6.0
 paths:
   /api/health:
     get:
@@ -77,7 +77,11 @@ paths:
       security: [{session: []}]
       responses:
         '200':
-          description: Provisioned device slots
+          description: Fixed slots and dynamically registered devices
+          headers:
+            X-Workspace-Zone:
+              description: Present when new device subdomains are enabled
+              schema: {type: string, format: hostname}
           content:
             application/json:
               schema:
@@ -87,6 +91,8 @@ paths:
                   required: [host, claimed, pending, connection]
                   properties:
                     host: {type: string, format: hostname}
+                    name: {type: string, maxLength: 48}
+                    revokedAt: {type: string, format: date-time}
                     claimed: {type: boolean}
                     pending: {type: boolean}
                     connection:
@@ -111,6 +117,7 @@ paths:
               additionalProperties: false
               properties:
                 host: {type: string, format: hostname}
+                name: {type: string, minLength: 1, maxLength: 48, description: Required for a new subdomain. Omit for fixed slots.}
                 code: {type: string, pattern: '^[0-9a-f]{32}$'}
       responses:
         '204': {description: Approved for five minutes}
@@ -141,6 +148,29 @@ paths:
         '403': {description: Origin rejected}
         '404': {description: Unknown host}
         '409': {description: Already claimed}
+        '415': {description: Expected JSON}
+        '503': {description: Service unavailable}
+  /api/enrollment/revoke:
+    post:
+      operationId: revokeWorkspace
+      security: [{session: []}]
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [host]
+              properties:
+                host: {type: string, format: hostname}
+      responses:
+        '204': {description: Registration revoked. The relay closes existing tunnels on its next permission check.}
+        '400': {description: Invalid input}
+        '401': {description: Session required}
+        '403': {description: Origin rejected}
+        '404': {description: No active dynamic workspace}
         '415': {description: Expected JSON}
         '503': {description: Service unavailable}
   /api/enrollment/redeem:

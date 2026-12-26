@@ -16,6 +16,9 @@ import (
 //go:embed 001_init.sql
 var initial string
 
+//go:embed 002_workspaces.sql
+var workspaces string
+
 func Open() (*sql.DB, error) {
 	cfg, err := pgx.ParseConfig("")
 	if err != nil {
@@ -62,6 +65,15 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	case 1:
 	default:
 		return errors.New("unsupported schema version")
+	}
+	var applied bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='devices' AND column_name='approval_digest')").Scan(&applied); err != nil {
+		return err
+	}
+	if !applied {
+		if _, err = tx.ExecContext(ctx, workspaces); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

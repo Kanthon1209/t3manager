@@ -11,6 +11,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/Kanthon1209/t3manager/internal/gateway"
 )
 
 const sampleInterval = 15 * time.Second
@@ -64,7 +66,7 @@ func (m *Monitor) probe(ctx context.Context, host string) string {
 	switch res.StatusCode {
 	case http.StatusNotFound:
 		// Only the dedicated FRP missing-proxy page confirms an absent tunnel.
-		if bytes.Contains(body, []byte("Faithfully yours, frp.")) {
+		if res.Header.Get("X-Workspace-State") == "offline" || bytes.Contains(body, []byte("Faithfully yours, frp.")) {
 			return "offline"
 		}
 	case http.StatusOK:
@@ -98,13 +100,13 @@ func (m *Monitor) current(host string, now time.Time) sample {
 
 func (m *Monitor) check(ctx context.Context, db *sql.DB, host string) {
 	var claimed bool
-	if db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM devices WHERE name=$1)", host).Scan(&claimed) != nil || !claimed {
+	if db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM devices WHERE name=$1 AND revoked_at IS NULL)", host).Scan(&claimed) != nil || !claimed {
 		return
 	}
 	state := m.probe(ctx, host)
 	now := time.Now().UTC()
 	if state == "online" {
-		if _, err := db.ExecContext(ctx, "UPDATE devices SET last_seen=$1 WHERE name=$2", now, host); err != nil {
+		if _, err := db.ExecContext(ctx, "UPDATE devices SET last_seen=$1 WHERE name=$2 AND revoked_at IS NULL", now, host); err != nil {
 			return
 		}
 	}
@@ -114,8 +116,8 @@ func (m *Monitor) check(ctx context.Context, db *sql.DB, host string) {
 }
 
 // Run samples registered profiles independently of browser activity.
-func (m *Monitor) Run(ctx context.Context, db *sql.DB, profiles []Profile) {
-	if m == nil || len(profiles) == 0 {
+func (m *Monitor) Run(ctx context.Context, db *sql.DB, profiles []Profile, zone *gateway.Zone) {
+	if m == nil || (len(profiles) == 0 && zone == nil) {
 		return
 	}
 	defer m.client.CloseIdleConnections()
@@ -124,7 +126,19 @@ func (m *Monitor) Run(ctx context.Context, db *sql.DB, profiles []Profile) {
 	for {
 		var wg sync.WaitGroup
 		slots := make(chan struct{}, 8)
-		for _, p := range profiles {
+		targets := profiles
+		if zone != nil {
+			if rows, err := db.QueryContext(ctx, "SELECT name FROM devices WHERE display_name IS NOT NULL AND revoked_at IS NULL"); err == nil {
+				for rows.Next() {
+					var host string
+					if rows.Scan(&host) == nil && zone.Prefix(host) != "" {
+						targets = append(targets, Profile{Host: host})
+					}
+				}
+				rows.Close()
+			}
+		}
+		for _, p := range targets {
 			if ctx.Err() != nil {
 				break
 			}

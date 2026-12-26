@@ -27,7 +27,7 @@ PYTHON
 cd "$dir"
 compose() { docker compose --project-directory "$PWD" -f app/compose.yaml "$@"; }
 cleanup() {
-  compose down -v --remove-orphans
+  compose --profile dynamic down -v --remove-orphans
   rm -rf "$dir"
 }
 trap cleanup EXIT
@@ -35,13 +35,48 @@ for file in db_password postgres_password; do
   openssl rand -hex 32 > "$file"
   chmod 444 "$file"
 done
-openssl rand -hex 24 | "$root/scripts/deploy.sh" "$RELEASE_DIR" --bootstrap
+openssl rand -hex 24 | tee admin | "$root/scripts/deploy.sh" "$RELEASE_DIR" --bootstrap
 compose exec -T console wget -qO- http://127.0.0.1:8080/api/health | grep -F "$(cat app/REVISION)"
 test "$(compose exec -T database psql -U postgres -d manager -Atc "SELECT rolsuper FROM pg_roles WHERE rolname='manager'")" = f
 
+# Reproduce the previous core schema before upgrading. Keep a legacy device.
+compose exec -T database psql -v ON_ERROR_STOP=1 -U postgres -d manager <<'SQL'
+ALTER TABLE devices DROP COLUMN display_name, DROP COLUMN revoked_at, DROP COLUMN approval_digest, DROP COLUMN registered_at;
+INSERT INTO devices(name) VALUES ('fixed.example.org');
+SQL
 database=$(compose ps -q database)
 test -n "$database"
 "$root/scripts/deploy.sh" "$dir/next"
+test "$(compose exec -T database psql -U postgres -d manager -Atc "SELECT count(*) FROM devices WHERE display_name IS NULL AND revoked_at IS NULL")" = 1
 test "$(readlink current)" = "$dir/next"
 test "$(compose ps -q database)" = "$database"
 compose exec -T console wget -qO /dev/null http://127.0.0.1:8080/
+
+# Use the same pinned FRP distribution as the installer, on the CI runner only.
+test "${GITHUB_ACTIONS:-}" = true || exit 0
+read -r url digest < <(python3 -c 'import json,sys; print(*json.load(open(sys.argv[1]))["linux-x64"]["frp"])' "$root/internal/bootstrap/assets.json")
+curl --retry 3 -fsSL "$url" -o frp.tar.gz
+echo "$digest  frp.tar.gz" | sha256sum -c -
+tar xzf frp.tar.gz --strip-components=1 --wildcards '*/frpc' '*/frps'
+mv frps relay/
+openssl rand 32 > relay/key
+chmod 444 relay/key
+export WORKSPACE_ZONE=pc.example.org
+"$root/scripts/deploy.sh" "$dir/next"
+cat > Caddyfile <<'CADDY'
+{
+  on_demand_tls {
+    ask http://t3-manager-console:8081/ask
+  }
+}
+CADDY
+sed -e 's/${WORKSPACE_ZONE}/pc.example.org/g' -e '/^    tls {/a\        issuer internal' app/workspaces.caddy >> Caddyfile
+edge=$(docker run -d --network "$CONSOLE_NETWORK" -v "$dir/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10.2-alpine)
+trap 'docker rm -f "$edge"; cleanup' EXIT
+for i in {1..30}; do
+  docker cp "$edge:/data/caddy/pki/authorities/local/root.crt" root.crt 2>/dev/null && break
+  sleep 1
+done
+test -s root.crt
+ip() { docker inspect -f "{{(index .NetworkSettings.Networks \"$CONSOLE_NETWORK\").IPAddress}}" "$1"; }
+python3 "$root/scripts/gateway-smoke.py" "$(ip "$(compose ps -q console)")" "$(ip "$edge")" "$(compose --profile dynamic ps -q relay)"

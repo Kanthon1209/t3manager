@@ -1,0 +1,12 @@
+# Merge the following permission into the existing global options block:
+# on_demand_tls {
+#     ask http://t3-manager-console:8081/ask
+# }
+*.${WORKSPACE_ZONE} {
+    tls {
+        on_demand
+    }
+    reverse_proxy t3-manager-relay:8080 {
+        stream_close_delay 5m
+    }
+}

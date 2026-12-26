@@ -1,0 +1,209 @@
+"""Only for the disposable Compose project in CI. Use real Caddy, frpc and frps."""
+import base64
+import contextlib
+import hashlib
+import http.client
+import http.server
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+
+assert os.getenv("GITHUB_ACTIONS") == "true"
+assert os.environ["COMPOSE_PROJECT_NAME"].startswith("console-check-")
+zone = os.environ["WORKSPACE_ZONE"]
+assert zone == "pc.example.org"
+console, edge, relay = sys.argv[1:]
+cookie = ""
+clients = []
+
+
+def api(method, path, data, expected, admin=True):
+    global cookie
+    conn = http.client.HTTPConnection(console, 8080, timeout=5)
+    headers = {"Origin": os.environ["PUBLIC_ORIGIN"], "Content-Type": "application/json"}
+    if admin and cookie:
+        headers["Cookie"] = cookie
+    conn.request(method, "/api/" + path, json.dumps(data), headers)
+    resp = conn.getresponse()
+    assert resp.status == expected, (method, path, resp.status, expected)
+    if resp.getheader("Set-Cookie"):
+        cookie = resp.getheader("Set-Cookie").split(";")[0]
+    if method == "GET" and path == "enrollment":
+        assert resp.getheader("X-Workspace-Zone") == zone
+    body = resp.read()
+    conn.close()
+    return json.loads(body) if body else None
+
+
+def register(label):
+    host = label + "." + zone
+    nonce = secrets.token_hex(32)
+    form = {"host": host, "name": label, "code": hashlib.sha256(nonce.encode()).hexdigest()[:32]}
+    api("POST", "enrollment", form, 401, False)
+    api("POST", "enrollment", dict(form, host="bad."+host), 400)
+    api("POST", "enrollment", form, 204)
+    api("POST", "enrollment", form, 409)
+    api("DELETE", "enrollment", {"host": host}, 204)
+    api("POST", "enrollment/redeem", {"nonce": nonce}, 202, False)
+    api("POST", "enrollment", form, 204)
+    profile = api("POST", "enrollment/redeem", {"nonce": nonce}, 200, False)
+    api("POST", "enrollment/redeem", {"nonce": nonce}, 202, False)
+    api("POST", "enrollment", dict(form, host="unused."+zone), 409)
+    assert profile["host"] == profile["gateway"] == host and profile["proxy"] == label
+    return profile
+
+
+class Device(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path == "/ws":
+            key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+            self.send_response(101)
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+            self.end_headers()
+            self.connection.recv(1)
+            self.close_connection = True
+            return
+        body = self.server.label.encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def connect(profile, token=None, foreign=None):
+    label, host = profile["proxy"], profile["host"]
+    device = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Device)
+    device.label = label
+    threading.Thread(target=device.serve_forever, daemon=True).start()
+    file = Path("client%d.toml" % len(clients))
+    file.write_text(f'''serverAddr = "{edge}"
+serverPort = 443
+loginFailExit = false
+auth.token = "{token or profile['token']}"
+auth.additionalScopes = ["HeartBeats", "NewWorkConns"]
+transport.protocol = "wss"
+transport.tls.serverName = "{host}"
+transport.tls.trustedCaFile = "{Path('root.crt').resolve()}"
+webServer.addr = "127.0.0.1"
+webServer.port = {19700+len(clients)}
+[[proxies]]
+name = "{label}"
+type = "http"
+localIP = "127.0.0.1"
+localPort = {device.server_port}
+customDomains = ["{foreign or host}"]
+''')
+    proc = subprocess.Popen(["./frpc", "-c", str(file)], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    clients.append(proc)
+    return proc
+
+
+def tls(host):
+    ctx = ssl.create_default_context(cafile="root.crt")
+    return ctx.wrap_socket(socket.create_connection((edge, 443), timeout=4), server_hostname=host)
+
+
+def get(host, origin=None):
+    conn = http.client.HTTPSConnection(host)
+    conn.sock = tls(host)
+    conn.request("GET", "/", headers={"Origin": origin} if origin else {})
+    resp = conn.getresponse()
+    data = resp.status, resp.read()
+    conn.close()
+    return data
+
+
+def wait_for(fn, stage):
+    for _ in range(100):
+        try:
+            if fn():
+                return
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(0.3)
+    raise RuntimeError(stage)
+
+
+def rejected():
+    c = http.client.HTTPConnection("127.0.0.1", 19700, timeout=2)
+    c.request("GET", "/api/status")
+    body = json.loads(c.getresponse().read())
+    c.close()
+    return any(p.get("status") == "start error" for p in body.get("http") or [])
+
+
+def run():
+    api("POST", "session", {"username":"admin", "password":Path("admin").read_text().strip()}, 204)
+    a, b = register("office"), register("studio")
+    assert a["token"] != b["token"]
+    ah, bh = a["host"], b["host"]
+    items = api("GET", "enrollment", None, 200)
+    assert len(items) == 2 and all("token" not in row for row in items)
+    try:
+        tls("unused." + zone).close()
+    except ssl.SSLError:
+        pass
+    else:
+        raise RuntimeError("unregistered hostname received a certificate")
+    assert get(ah)[0] == 404
+    print("Enrollment, certificate permissions and idle route verified", flush=True)
+    bad = connect(a, foreign=bh)
+    wait_for(rejected, "cross-domain route was not explicitly rejected")
+    bad.terminate()
+    bad.wait(timeout=5)
+    wrong = connect(a, token=b["token"])
+    time.sleep(3)
+    assert get(ah)[0] == 404
+    wrong.terminate()
+    wrong.wait(timeout=5)
+    print("Registration scope and token isolation verified", flush=True)
+    connect(a)
+    connect(b)
+    def both():
+        return get(ah) == (200, b"office") and get(bh) == (200, b"studio")
+    wait_for(both, "parallel routing")
+    assert get(ah,"https://"+bh)[0] == 403
+    subprocess.run(["docker","restart","-t","2",relay], check=True, stdout=subprocess.DEVNULL)
+    wait_for(both, "relay restart recovery")
+    print("Independent workspaces and reconnection verified", flush=True)
+    with tls(ah) as stream:
+        stream.sendall(("GET /ws HTTP/1.1\r\nHost: "+ah+"\r\nOrigin: https://"+ah+
+                        "\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "+
+                        base64.b64encode(os.urandom(16)).decode()+"\r\n\r\n").encode())
+        data = b""
+        while b"\r\n\r\n" not in data:
+            part = stream.recv(1024)
+            assert part
+            data += part
+        assert b" 101 " in data
+        api("POST","enrollment/revoke",{"host":ah},401,False)
+        api("POST","enrollment/revoke",{"host":ah},204)
+        stream.settimeout(8)
+        with contextlib.suppress(ConnectionResetError):
+            assert not stream.recv(1)
+    assert get(ah)[0] == 403 and get(bh) == (200,b"studio")
+    assert api("GET","enrollment",None,200)[0]["revokedAt"]
+    api("POST","enrollment",{"host":ah,"name":"again","code":secrets.token_hex(16)},409)
+    print("Revoked live WebSocket, cached certificate denied, second device unaffected")
+
+
+try:
+    run()
+finally:
+    for client in clients:
+        if client.poll() is None:
+            client.terminate()

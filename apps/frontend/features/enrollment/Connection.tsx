@@ -2,6 +2,8 @@ import styles from "./enrollment.module.css";
 
 export type Target = {
   host: string;
+  name?: string;
+  revokedAt?: string;
   pending: boolean;
   claimed: boolean;
   connection: "unregistered" | "online" | "offline" | "unavailable" | "unknown";
@@ -28,10 +30,10 @@ export default function Connection({target, stale}: {target: Target; stale: bool
   return <>
     <div className={styles.identity}>
       <div className={styles.name}>
-        <strong>{target.host}</strong>
+        <strong>{target.name || target.host}</strong>
         <span className={styles.connection} data-state={state}>{labels[state]}</span>
       </div>
-      <p>已登记{last && <> · {state === "online" ? "检查于" : "上次在线"} <time dateTime={last}>{timestamp(last)}</time></>}</p>
+      <p>{target.name ? target.host : "已登记"}{last && <> · {state === "online" ? "检查于" : "上次在线"} <time dateTime={last}>{timestamp(last)}</time></>}</p>
     </div>
     {state === "online" && <a className={styles.workspace} href={`https://${target.host}/`}
       target="_blank" rel="noopener noreferrer">进入工作区 <span aria-hidden="true">↗</span></a>}

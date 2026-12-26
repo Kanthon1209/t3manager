@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,7 @@ func Profiles(path string) ([]Profile, error) {
 }
 
 type grant struct {
+	name  string
 	code  string
 	until time.Time
 }
@@ -94,6 +96,8 @@ func readJSON(w http.ResponseWriter, r *http.Request, body any) bool {
 }
 
 type target struct {
+	Name      string     `json:"name,omitempty"`
+	RevokedAt *time.Time `json:"revokedAt,omitempty"`
 	sample
 	LastSeen *time.Time `json:"lastSeen,omitempty"`
 	Host     string     `json:"host"`
@@ -105,7 +109,7 @@ func (s *server) targets(w http.ResponseWriter, r *http.Request) {
 	if !s.admin(w, r) {
 		return
 	}
-	var form struct{ Host, Code string }
+	var form struct{ Host, Code, Name string }
 	if r.Method != "GET" && !readJSON(w, r, &form) {
 		return
 	}
@@ -118,6 +122,25 @@ func (s *server) targets(w http.ResponseWriter, r *http.Request) {
 	defer e.mu.Unlock()
 	if e.pending == nil {
 		e.pending = map[string]grant{}
+	}
+	now := time.Now()
+	for host, g := range e.pending {
+		if !g.until.After(now) {
+			delete(e.pending, host)
+			continue
+		}
+		if r.Method == "POST" && g.code == form.Code {
+			w.WriteHeader(409)
+			return
+		}
+	}
+	if r.Method != "GET" && s.Zone.Prefix(form.Host) != "" {
+		s.approve(w, r, form.Host, form.Name, form.Code)
+		return
+	}
+	if form.Name != "" {
+		w.WriteHeader(400)
+		return
 	}
 	list := []target{}
 	for _, p := range s.Profiles {
@@ -154,19 +177,22 @@ func (s *server) targets(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(409)
 			return
 		}
-		for _, g := range e.pending {
-			if g.until.After(now) && g.code == form.Code {
-				w.WriteHeader(409)
-				return
-			}
-		}
-		e.pending[p.Host] = grant{form.Code, now.Add(5 * time.Minute)}
+		e.pending[p.Host] = grant{code: form.Code, until: now.Add(5 * time.Minute)}
 		w.WriteHeader(204)
 		return
 	}
 	if r.Method != "GET" {
 		w.WriteHeader(404)
 		return
+	}
+	if s.Zone != nil {
+		w.Header().Set("X-Workspace-Zone", s.Zone.Domain)
+		var err error
+		list, err = s.dynamicTargets(r.Context(), list, now)
+		if err != nil {
+			w.WriteHeader(503)
+			return
+		}
 	}
 	respond(w, list)
 }
@@ -185,13 +211,27 @@ func (s *server) redeem(w http.ResponseWriter, r *http.Request) {
 	e := &s.enrollment
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for _, p := range s.Profiles {
-		g := e.pending[p.Host]
+	for host, g := range e.pending {
 		if g.code != code || !g.until.After(time.Now()) {
 			continue
 		}
+		var p Profile
+		if g.name != "" && s.Zone.Prefix(host) != "" {
+			p = Profile{Host: host, Gateway: host, Proxy: s.Zone.Prefix(host)}
+		} else {
+			for _, fixed := range s.Profiles {
+				if fixed.Host == host {
+					p = fixed
+					break
+				}
+			}
+			if p.Host == "" {
+				continue
+			}
+		}
+		digest := sha256.Sum256([]byte(code))
 		var id int64
-		err := s.db.QueryRowContext(r.Context(), "INSERT INTO devices(name) VALUES ($1) ON CONFLICT(name) DO NOTHING RETURNING id", p.Host).Scan(&id)
+		err := s.db.QueryRowContext(r.Context(), "INSERT INTO devices(name,display_name,approval_digest,registered_at) VALUES ($1,NULLIF($2,''),$3,now()) ON CONFLICT DO NOTHING RETURNING id", p.Host, g.name, digest[:]).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			delete(e.pending, p.Host)
 			w.WriteHeader(409)
@@ -202,6 +242,9 @@ func (s *server) redeem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		delete(e.pending, p.Host)
+		if g.name != "" {
+			p.Token = s.Zone.Token(host, strconv.FormatInt(id, 10))
+		}
 		respond(w, p)
 		return
 	}

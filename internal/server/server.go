@@ -16,11 +16,13 @@ import (
 
 	"github.com/Kanthon1209/t3manager/internal/auth"
 	"github.com/Kanthon1209/t3manager/internal/bootstrap"
+	"github.com/Kanthon1209/t3manager/internal/gateway"
 )
 
 const cookieName = "__Host-t3manager"
 
 type Options struct {
+	Zone                           *gateway.Zone
 	Monitor                        *Monitor
 	Origin, Web, Version, Revision string
 	Profiles                       []Profile
@@ -74,6 +76,7 @@ func New(db *sql.DB, opt Options) http.Handler {
 	mux.HandleFunc("GET /api/enrollment", s.targets)
 	mux.HandleFunc("POST /api/enrollment", s.targets)
 	mux.HandleFunc("DELETE /api/enrollment", s.targets)
+	mux.HandleFunc("POST /api/enrollment/revoke", s.revoke)
 	mux.HandleFunc("POST /api/enrollment/redeem", s.redeem)
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/session", s.session)
@@ -171,7 +174,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var count int
-	if err = s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM devices").Scan(&count); err != nil {
+	if err = s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM devices WHERE revoked_at IS NULL").Scan(&count); err != nil {
 		w.WriteHeader(503)
 		return
 	}

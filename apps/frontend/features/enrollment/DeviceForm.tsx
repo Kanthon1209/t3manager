@@ -1,0 +1,33 @@
+import {useState} from "react";
+import styles from "./enrollment.module.css";
+
+type Props = {
+  zone: string;
+  busy: boolean;
+  submit: (host: string, name: string) => void;
+};
+
+export default function DeviceForm({zone, busy, submit}: Props) {
+  const [name, setName] = useState("");
+  const [prefix, setPrefix] = useState("");
+  const valid = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(prefix) && !prefix.startsWith("xn--");
+  return <form className={styles.form} onSubmit={event=>{
+    event.preventDefault();
+    if (!busy && valid && name.trim()) submit(prefix+"."+zone, name.trim());
+  }}>
+    <label>设备名称
+      <input required maxLength={48} placeholder="办公电脑" value={name}
+        onChange={event=>setName(event.target.value)} />
+    </label>
+    <label>访问地址
+      <span className={styles.address}>
+        <input required autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={32}
+          placeholder="office" value={prefix} onChange={event=>setPrefix(event.target.value.trim().toLowerCase())} />
+        <span>.{zone}</span>
+      </span>
+    </label>
+    <p>{prefix && !valid ? "请使用小写字母、数字或中间的连字符，不以 xn-- 开头。" :
+      "确认后地址将绑定这台电脑，撤销后也不能重复使用。"}</p>
+    <button className="primary" disabled={busy || !valid || !name.trim()}>确认接入</button>
+  </form>;
+}

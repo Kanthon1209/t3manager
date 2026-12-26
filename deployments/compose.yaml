@@ -28,6 +28,7 @@ services:
         condition: service_healthy
     environment:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set the public HTTPS origin}
+      WORKSPACE_ZONE: ${WORKSPACE_ZONE:-}
       WORKSPACE_GATEWAY: ${WORKSPACE_GATEWAY:-}
       PGHOST: database
       PGDATABASE: manager
@@ -36,6 +37,7 @@ services:
       DB_PASSWORD_FILE: /run/secrets/db_password
     volumes:
       - ${RELEASE_DIR:?Select a verified release}:/app:ro
+      - ./relay:/relay:ro
       - ./enrollment:/run/enrollment:ro
     secrets: [db_password]
     read_only: true
@@ -49,6 +51,32 @@ services:
         aliases: [t3-manager-console]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  relay:
+    profiles: [dynamic]
+    image: alpine:3.20
+    command: ["/app/server", "relay"]
+    user: "65532:65532"
+    restart: unless-stopped
+    environment:
+      WORKSPACE_ZONE: ${WORKSPACE_ZONE:-}
+      GOMAXPROCS: "2"
+    volumes:
+      - ${RELEASE_DIR}:/app:ro
+      - ./relay:/relay:ro
+    tmpfs: ["/tmp:size=2m,noexec,nosuid,nodev,mode=1777"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 160
+    networks:
+      ingress:
+        aliases: [t3-manager-relay]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "-w", "2", "127.0.0.1", "8080"]
       interval: 10s
       timeout: 3s
       retries: 5
