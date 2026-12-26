@@ -67,9 +67,9 @@ export default function InstallCommands({invitation, disabled}: Props) {
           onClick={() => { setWindows(i === 0); setBackup(false); setCopied(""); setError(""); }}>{label}</button>)}
     </div>
     {windows ? <>
-      <p>{backup ? "备用命令由浏览器预先加载，适合下载时连接被重置的电脑。" : "自动准备 Node.js。接入完成后可关闭窗口，登录电脑后自动重连。"}</p>
-      {command ? <details key={backup ? "backup" : "short"} className={styles.preview}>
-        <summary>{backup ? "查看完整命令" : "查看短命令"}</summary>
+      <p>{backup ? "备用命令由浏览器预先加载，适合下载时连接被重置的电脑。" : "无需预装 Node.js，在 PowerShell 运行一次即可安装。"}</p>
+      {!backup ? <code className={styles.command}>{command}</code> : command ? <details className={styles.preview}>
+        <summary>查看完整命令</summary>
         <code className={styles.command}>{command}</code>
       </details> : failed ? <button disabled={disabled} onClick={() => setAttempt(n => n + 1)}>加载失败，点击重试</button>
         : <p role="status">正在准备命令…</p>}
@@ -87,6 +87,7 @@ export default function InstallCommands({invitation, disabled}: Props) {
         "新电脑请打开终端里的链接，核对编号并确认接入。已登记的电脑可直接重连。"}</li>
       <li>连接后，5 分钟内使用终端里的 T3 链接或配对码打开工作区。</li>
     </ol>
+    <p>在新终端运行 tm status 查看连接，tm close 暂停，tm start 恢复，tm version 查看版本。</p>
     <details className={styles.help}>
       <summary>系统要求与安装脚本</summary>
       <p>{windows ? "支持 64 位 Windows 10 / 11。" : "支持 Apple 芯片 Mac 和使用 systemd 的 Linux x64 / ARM64。"}

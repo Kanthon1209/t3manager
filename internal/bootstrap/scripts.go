@@ -10,10 +10,10 @@ import (
 	"strings"
 )
 
-//go:embed windows.ps1 win.ps1 install.sh install.ps1 provider.cjs setup.cjs windows-runner.cjs assets.json
+//go:embed windows.ps1 win.ps1 install.sh install.ps1 provider.cjs cli-install.cjs tm.cjs setup.cjs windows-runner.cjs assets.json
 var files embed.FS
 
-func render(origin, name string) string {
+func render(origin, name, version string) string {
 	read := func(file string) string {
 		data, err := files.ReadFile(file)
 		if err != nil {
@@ -36,7 +36,7 @@ func render(origin, name string) string {
 			lines[i] = strings.TrimSpace(lines[i])
 		}
 		launcher := strings.Join(lines, " ")
-		digest := sha256.Sum256([]byte(render(origin, "install.ps1")))
+		digest := sha256.Sum256([]byte(render(origin, "install.ps1", version)))
 		return strings.NewReplacer(
 			"INSTALL_URL", strings.ReplaceAll(origin, "'", "''")+"/install.ps1",
 			"INSTALL_SHA256", fmt.Sprintf("%x", digest),
@@ -44,10 +44,12 @@ func render(origin, name string) string {
 	}
 	quoted, _ := json.Marshal(origin)
 	source := "const origin = " + string(quoted) + ";\nconst assets = " + read("assets.json") + ";\n" + read("provider.cjs") + "\n" + read("setup.cjs")
+	runner, _ := json.Marshal(read("windows-runner.cjs"))
+	release, _ := json.Marshal(version)
+	cli, _ := json.Marshal("const tmVersion = " + string(release) + ";\n" + read("tm.cjs"))
+	source = "const windowsRunner = " + string(runner) + ";\nconst tmSource = " + string(cli) + ";\n" + read("cli-install.cjs") + "\n" + source
 	// Windows PowerShell may decode native curl output with a legacy code page.
 	if name == "install.ps1" {
-		runner, _ := json.Marshal(read("windows-runner.cjs"))
-		source = "const windowsRunner = " + string(runner) + ";\n" + source
 		var ascii strings.Builder
 		for _, r := range source {
 			if r > 127 {
@@ -61,8 +63,8 @@ func render(origin, name string) string {
 	return strings.Replace(template, "/*SETUP*/", source, 1)
 }
 
-func Installer(origin, name string) http.HandlerFunc {
-	script := render(origin, name)
+func Installer(origin, name, version string) http.HandlerFunc {
+	script := render(origin, name, version)
 	length := fmt.Sprint(len(script))
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", length)

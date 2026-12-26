@@ -108,3 +108,25 @@ test('both scheduled actions migrate from PowerShell and keep their triggers',()
     require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{stdio:'inherit'});
   }
 });
+
+test('tm disables recovery before stopping a managed task',()=>{
+  const {windowsCommand}=require('./tm.cjs');
+  for (const name of ['t3-manager-server','t3-manager-tunnel']) {
+    const script=String.raw`
+      $ErrorActionPreference='Stop'
+      $global:events=@()
+      function Get-ScheduledTask($TaskName,$TaskPath) {
+        if ($TaskPath -ne '\' -or $TaskName -ne '${name}-${os.userInfo().username.replaceAll("'","''")}') { throw 'unexpected target' }
+        [pscustomobject]@{TaskName=$TaskName;State='Running'}
+      }
+      function Disable-ScheduledTask { $global:events+='disable' }
+      function Stop-ScheduledTask { $global:events+='stop' }
+      function Enable-ScheduledTask { $global:events+='enable' }
+      function Start-ScheduledTask { $global:events+='start' }
+      ${windowsCommand(name,'close')}
+      ${windowsCommand(name,'start')}
+      if (($events -join ',') -ne 'disable,stop,enable') { throw 'incorrect task transition' }
+    `;
+    require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{stdio:'inherit'});
+  }
+});

@@ -42,7 +42,7 @@ fi
 	for _, value := range []string{token, ""} {
 		cmd := exec.Command("sh")
 		cmd.Env = []string{"EXPECTED=" + value, "T3_INVITE=" + value}
-		cmd.Stdin = strings.NewReader(render(origin, "install.sh"))
+		cmd.Stdin = strings.NewReader(render(origin, "install.sh", "1.2.3"))
 		run(cmd)
 	}
 }

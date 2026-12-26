@@ -154,6 +154,7 @@ function macService(name, args, envPath, selection) {
     '<key>StandardOutPath</key><string>/dev/null</string><key>StandardErrorPath</key><string>/dev/null</string></dict></plist>');
   run('plutil',['-lint',plist]);
   const target=domain+'/'+label;
+  run('launchctl',['enable',target]);
   const job=spawnSync('launchctl',['print',target],{encoding:'utf8'});
   if (job.status===0 && changed) run('launchctl',['bootout',target]);
   if (job.status!==0 || changed) run('launchctl',['bootstrap',domain,plist]);
@@ -198,7 +199,7 @@ function windowsService(name, args, envPath, selection) {
   const env = {PATH:envPath};
   if (selection) env.CODEX_HOME = selection.dir;
   const job = {args,home,env,pid,config:selection ? undefined : config};
-  const source = windowsRunner + '\nsupervise('+JSON.stringify(job)+').catch(()=>process.exit(1));\n';
+  const source = "const {supervise}=require('./windows-runner.cjs');\nsupervise("+JSON.stringify(job)+').catch(()=>process.exit(1));\n';
   const launcher = path.join(root,name+'.js');
   const wrapper = windowsLauncher(process.execPath,runner);
   const updated = writeChanged(launcher,wrapper);
@@ -210,7 +211,7 @@ function windowsService(name, args, envPath, selection) {
     throw Error('无法使用 Windows 脚本宿主启动后台任务，请检查系统策略。');
   }
   const changed = writeChanged(runner,source);
-  const script = windowsTask(name,launcher,sha(wrapper+source),updated || changed || selection?.restart || !fs.existsSync(pid));
+  const script = windowsTask(name,launcher,sha(wrapper+windowsRunner+source),updated || changed || selection?.restart || !fs.existsSync(pid));
   try {
     run('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{timeout:45000});
   } catch {
@@ -451,6 +452,7 @@ async function main() {
   if (!fs.existsSync(marker) && !await available(3773)) throw Error('Port 3773 became busy. No tunnel was created.');
   const picker = syncModel(data,selection,saved?.picker);
   writeChanged(marker,JSON.stringify({origin,codexHome:selection.dir,picker}));
+  installCLI();
   service('server',[tools.t3,'serve','--mode','web','--host','127.0.0.1','--port','3773','--base-dir',data,'--no-browser'],selection);
   await waitUntil(t3Ready,'T3 did not report an unauthenticated session on 127.0.0.1:3773.');
   if (win) await waitUntil(()=>ownsListener('server',3773),

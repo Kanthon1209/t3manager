@@ -29,15 +29,15 @@ func TestWindowsBootstrap(t *testing.T) {
 		}
 	}
 	const origin = "https://console.example.org"
-	original := render(origin, "install.ps1")
-	launcher := render(origin, "win.ps1")
+	original := render(origin, "install.ps1", "1.2.3")
+	launcher := render(origin, "win.ps1", "1.2.3")
 	// Keep the full nested installer and verify the invitation at the Node boundary.
-	start := strings.Index(original, "$source = @'")
-	end := strings.Index(original, "$entry = Join-Path")
+	start := strings.Index(original, "\nmain().catch(")
+	end := strings.Index(original, "\n'@\n")
 	if start < 0 || end <= start {
 		t.Fatal("missing setup source")
 	}
-	setup := original[:start] + "$source = \"require('fs').writeFileSync('result',process.env.T3_INVITE || 'generic')\"\n" + original[end:]
+	setup := original[:start] + "\nif (win) installCLI(); fs.writeFileSync('result',invitation || 'generic');" + original[end:]
 	write("installer.ps1", setup)
 	write("launcher.ps1", strings.Replace(launcher, fmt.Sprintf("%x", sha256.Sum256([]byte(original))), fmt.Sprintf("%x", sha256.Sum256([]byte(setup))), 1))
 	write("mock.cjs", `globalThis.fetch = async (url,options) => {

@@ -268,3 +268,41 @@ test('Windows tasks recover after logon and only accept their own listener',()=>
   assert.equal(ownsListener('server',3773,' TCP 127.0.0.1:3773 0.0.0.0:0 LISTENING 102'),false);
   assert.equal(ownsListener('server',3773,' TCP 127.0.0.1:3773 127.0.0.1:9001 ESTABLISHED 101'),false);
 });
+
+test('install tm once per user and control only the two managed services',async()=>{
+  installCLI();
+  installCLI();
+  const bin=path.join(root,'bin');
+  const cli=path.join(bin,'tm');
+  assert.match(run(cli,['version']),/^T3 Manager 1\.2\.3  Node.js v/);
+  const profile=fs.readFileSync(path.join(home,'.profile'),'utf8');
+  assert.equal(profile.split('# T3 Manager').length,2);
+  assert.equal(run('/bin/sh',['-c','. "$HOME/.profile"; command -v tm']),cli);
+  const {tm,service}=require(path.join(root,'tm.cjs'));
+  const commands=[];
+  const log=[];
+  const exec=(file,args)=>{commands.push([file,...args]);return 'active';};
+  const control=(name,action)=>service(name,action,'linux',exec);
+  const write=text=>log.push(text);
+  fs.writeFileSync(config,'private');
+  assert.equal(await tm('status',control,async job=>!job.config,write),1);
+  assert.match(log[0],/T3 +就绪/);
+  assert.match(log[1],/隧道 +运行中/);
+  assert.equal(await tm('status',control,async()=>true,write),0);
+  assert.ok(!log.join('').includes('private'));
+  commands.length=0;
+  assert.equal(await tm('close',control,async()=>false,write),0);
+  assert.equal(await tm('start',control,undefined,write),0);
+  assert.deepEqual(commands,['tunnel','server','server','tunnel'].map((name,i)=>
+    ['systemctl','--user',i<2?'disable':'enable','--now','t3-manager-'+name+'.service']));
+  assert.equal(fs.readFileSync(config,'utf8'),'private');
+  commands.length=0;
+  for (const action of ['close','start']) service('t3-manager-server',action,'darwin',exec);
+  assert.deepEqual(commands.map(c=>c[1]),['disable','print','bootout','enable','print','kickstart']);
+  const operations=[];
+  await assert.rejects(tm('close',name=>{operations.push(name);throw Error('private');}),/操作失败/);
+  assert.deepEqual(operations,['t3-manager-tunnel','t3-manager-server']);
+  fs.unlinkSync(config);
+  await assert.rejects(tm('start',()=>assert.fail()),/尚未完成/);
+  assert.equal(await tm('bogus',()=>assert.fail(),undefined,write),2);
+});

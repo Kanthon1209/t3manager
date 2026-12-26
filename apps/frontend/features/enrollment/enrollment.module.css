@@ -58,6 +58,7 @@
   border: 1px solid #e8e9eb;
   border-radius: 10px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   user-select: all;
 }
 .steps { padding: 0 0 0 22px; margin: 0; color: var(--muted); font-size: 14px; line-height: 1.7; }

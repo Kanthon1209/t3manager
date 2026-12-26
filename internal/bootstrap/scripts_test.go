@@ -40,7 +40,7 @@ func TestWindowsLauncher(t *testing.T) {
 	for _, origin := range []string{"https://console.example.org", "https://other.example.org:8443"} {
 		get := func(name string) string {
 			rec := httptest.NewRecorder()
-			Installer(origin, name)(rec, httptest.NewRequest("GET", "/", nil))
+			Installer(origin, name, "1.2.3")(rec, httptest.NewRequest("GET", "/", nil))
 			if rec.Result().ContentLength != int64(rec.Body.Len()) {
 				t.Fatalf("%s response length mismatch", name)
 			}
@@ -62,7 +62,7 @@ func TestWindowsLauncher(t *testing.T) {
 
 func TestRenderedSyntax(t *testing.T) {
 	rec := httptest.NewRecorder()
-	Installer("https://console.example.org", "install.sh")(rec, httptest.NewRequest("GET", "/install.sh", nil))
+	Installer("https://console.example.org", "install.sh", "1.2.3")(rec, httptest.NewRequest("GET", "/install.sh", nil))
 	if rec.Result().ContentLength != int64(rec.Body.Len()) {
 		t.Fatal("installer length must match the complete response")
 	}
@@ -104,7 +104,7 @@ func TestInteractiveSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	Installer("https://console.example.org", "install.ps1")(rec, httptest.NewRequest("GET", "/install.ps1", nil))
+	Installer("https://console.example.org", "install.ps1", "1.2.3")(rec, httptest.NewRequest("GET", "/install.ps1", nil))
 	if rec.Result().ContentLength != int64(rec.Body.Len()) {
 		t.Fatal("installer length must match the complete response")
 	}

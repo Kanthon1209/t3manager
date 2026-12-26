@@ -102,8 +102,7 @@ try {
     await click("Windows");
     await click("复制命令");
     const short = await page.evaluate(() => navigator.clipboard.readText());
-    assert.ok(short.length < 360 && short.includes(origin + "/win") && !short.includes("T3Invite"));
-    await dialog.getByText("查看短命令").click();
+    assert.ok(short.length <= 70 && short === "irm " + origin + "/win -MaximumRedirection 0 | iex");
     assert.equal(await dialog.locator("code").innerText(), short);
     await fit();
     await click("下载失败？改用备用命令");

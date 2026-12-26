@@ -39,6 +39,11 @@ function Get-FixtureDigest($file) {
 $hash = Get-FixtureDigest fixture.zip
 $before = (Get-FixtureDigest installer.ps1).ToLowerInvariant()
 $pattern = '(?<=\x27win-x64\x27; [$]digest = \x27)[a-f0-9]{64}'
+# Simulate the persistent user PATH without changing the runner account.
+$global:fixturePath = 'C:\Existing Tools'
+$global:pathWrites = 0
+$installer = $installer.Replace("[Environment]::GetEnvironmentVariable('Path', 'User')", '$global:fixturePath')
+$installer = $installer.Replace("[Environment]::SetEnvironmentVariable('Path', `$next, 'User')", '$global:fixturePath = $next; $global:pathWrites++')
 $installer = ($installer -replace $pattern, $hash).Replace("'v22.24.0'", "'$version'")
 [IO.File]::WriteAllText((Resolve-Path installer.ps1).Path, $installer)
 $launcher = ($launcher -replace $pattern, $hash).Replace("'v22.24.0'", "'$version'")
@@ -61,6 +66,12 @@ if (!(Test-Path $private) -or (Get-Content result) -ne 'generic') { throw 'first
 & { $T3Invite = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'; Invoke-Expression $launcher }
 if ((Get-Content result) -cne 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' -or $env:T3_INVITE -or $T3Invite) { throw 'incorrect invitation scope' }
 if ($global:downloads -ne 2) { throw 'did not reuse the private runtime' }
+if ($env:OS -eq 'Windows_NT') {
+    $bin = Join-Path $env:USERPROFILE '.t3-manager\bin'
+    if ($global:pathWrites -ne 1 -or $global:fixturePath -ne "C:\Existing Tools;$bin") { throw 'user PATH changed incorrectly' }
+    if (@($env:Path -split ';' | Where-Object { $_ -eq $bin }).Count -ne 1) { throw 'process PATH changed incorrectly' }
+    if ((tm version) -notlike 'T3 Manager 1.2.3 *' -or $LASTEXITCODE -ne 0) { throw 'tm unavailable without system Node' }
+}
 Remove-Item result
 Add-Content installer.ps1 'throw "unverified"'
 try {
