@@ -7,6 +7,7 @@ const {reachable} = require('./windows-runner.cjs');
 const {setTimeout: delay} = require('node:timers/promises');
 const config = path.join(__dirname,'frpc.toml');
 const services = ['server','tunnel'];
+const jobs = {server:{},tunnel:{config}};
 
 function execute(file,args) {
   const result = spawnSync(file,args,{windowsHide:true,encoding:'utf8',timeout:30000});
@@ -64,16 +65,80 @@ function service(name,action,platform=process.platform,run=execute) {
   run('systemctl',['--user',action==='close'?'disable':'enable','--now',unit]);
 }
 
-async function tm(action,control=service,probe=reachable,log=console.log) {
+async function confirmReset() {
+  if (!process.stdin.isTTY || !process.stdout.isTTY)
+    throw Error('请在交互式终端中运行 tm reset。');
+  const input=require('node:readline').createInterface({input:process.stdin,output:process.stdout});
+  try {
+    input.setPrompt('输入 RESET 确认清除，其他输入取消：');
+    input.prompt();
+    for await (const line of input) return line==='RESET';
+    return false;
+  } finally { input.close(); }
+}
+
+// A disconnected tunnel can still own its status port and use the credential.
+function portBusy(job) {
+  return new Promise(resolve=>{
+    const server=require('node:net').createServer();
+    server.once('error',()=>resolve(true));
+    server.listen(job.config?3774:3773,'127.0.0.1',()=>server.close(()=>resolve(false)));
+  });
+}
+
+async function changeServices(action,control,probe) {
+  const closing=action==='close';
+  const failed=[];
+  for (const key of closing ? [...services].reverse() : services) {
+    try { control('t3-manager-'+key,action); }
+    catch {
+      failed.push(key==='server'?'T3':'隧道');
+      if (!closing) break;
+    }
+  }
+  if (failed.length) throw Error(failed.join('、')+' 操作失败，请检查当前账号的后台任务。');
+  if (!closing) return;
+  // A task being disabled alone does not mean its worker has stopped.
+  for (let i=0;i<6;i++) {
+    const results=await Promise.all(services.map(key=>probe(jobs[key])));
+    if (!results.some(Boolean)) return;
+    await delay(500);
+  }
+  throw Error('服务未停止或端口仍被占用，请检查后台任务。');
+}
+
+async function reset(control,probe,log,confirm) {
+  const before=fs.lstatSync(config,{throwIfNoEntry:false});
+  if (!before) {
+    log('本机没有接入配置，可直接运行新的接入命令。');
+    return 0;
+  }
+  if (!before.isFile()) throw Error('接入配置不是普通文件，未清除。');
+  log('将断开工作区、暂停自启并删除本机隧道凭据。重新接入需使用新地址。');
+  log('保留工作区数据、T3 配对和 Codex 设置。此操作不会撤销管理台的旧入口。');
+  if (!await confirm()) {
+    log('已取消，未更改接入配置。');
+    return 0;
+  }
+  await changeServices('close',control,probe);
+  const current=fs.lstatSync(config);
+  if (current.dev!==before.dev || current.ino!==before.ino || current.mtimeMs!==before.mtimeMs)
+    throw Error('接入配置已更改，未清除。请检查是否正在重新接入。');
+  fs.unlinkSync(config);
+  log('已清除本机接入配置并暂停自启。请在管理台撤销旧入口，用新地址生成专属命令或运行通用命令接入。');
+  return 0;
+}
+
+async function tm(action,control=service,probe=action==='reset'?portBusy:reachable,log=console.log,confirm=confirmReset) {
   if (action==='version') {
     log('T3 Manager '+tmVersion+'  Node.js '+process.version);
     return 0;
   }
-  if (!['start','close','status'].includes(action)) {
-    log('tm version | status | close | start');
+  if (!['start','close','status','reset'].includes(action)) {
+    log('tm version | status | close | start | reset');
+    log('tm reset 停止服务并清除本机接入配置，保留工作区数据和 Codex 设置。');
     return !action || ['help','--help','-h'].includes(action) ? 0 : 2;
   }
-  const jobs = {server:{},tunnel:{config}};
   if (action==='status') {
     let ready=true;
     for (const key of services) {
@@ -85,30 +150,10 @@ async function tm(action,control=service,probe=reachable,log=console.log) {
     }
     return ready ? 0 : 1;
   }
-  const closing=action==='close';
-  if (!closing && !fs.existsSync(config)) throw Error('尚未完成接入，请重新运行通用命令。');
-  const failed=[];
-  for (const key of closing ? [...services].reverse() : services) {
-    try { control('t3-manager-'+key,action); }
-    catch {
-      failed.push(key==='server'?'T3':'隧道');
-      if (!closing) break;
-    }
-  }
-  if (failed.length) throw Error(failed.join('、')+' 操作失败，请检查当前账号的后台任务。');
-  if (closing) {
-    // A task being disabled alone does not mean its worker has stopped.
-    for (let i=0;i<6;i++) {
-      const results=await Promise.all(services.map(key=>probe(jobs[key])));
-      if (!results.some(Boolean)) {
-        log('已停止 T3 和隧道，已暂停自启。运行 tm start 恢复。');
-        return 0;
-      }
-      await delay(500);
-    }
-    throw Error('服务仍在响应，请检查后台任务。');
-  }
-  log('已请求启动并恢复自启。运行 tm status 查看连接状态。');
+  if (action==='reset') return reset(control,probe,log,confirm);
+  if (action==='start' && !fs.existsSync(config)) throw Error('尚未完成接入，请运行通用命令或新的专属命令。');
+  await changeServices(action,control,probe);
+  log(action==='close'?'已停止 T3 和隧道，已暂停自启。运行 tm start 恢复。':'已请求启动并恢复自启。运行 tm status 查看连接状态。');
   return 0;
 }
 

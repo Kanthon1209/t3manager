@@ -88,6 +88,7 @@ export default function InstallCommands({invitation, disabled}: Props) {
       <li>连接后，5 分钟内使用终端里的 T3 链接或配对码打开工作区。</li>
     </ol>
     <p>在新终端运行 tm status 查看连接，tm close 暂停，tm start 恢复，tm version 查看版本。</p>
+    {invitation && <p>已有接入配置的电脑要换到此地址，请先运行 tm reset。它会断开连接并清除本机接入配置，保留工作区数据。旧入口需在管理台单独撤销。</p>}
     <details className={styles.help}>
       <summary>系统要求与安装脚本</summary>
       <p>{windows ? "支持 64 位 Windows 10 / 11。" : "支持 Apple 芯片 Mac 和使用 systemd 的 Linux x64 / ARM64。"}

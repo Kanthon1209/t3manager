@@ -133,7 +133,7 @@ export default function Enrollment({onExpired}: {onExpired: () => void}) {
               onClick={() => { setDedicated(i === 1); setError(""); }}>{label}</button>)}
         </div>}
         {dedicated && zone ? <>
-          <p>先指定名称和地址，再到新电脑运行命令。15 分钟内有效，无需再次确认。</p>
+          <p>先指定设备名称和访问地址。任何拿到命令的电脑都可以领取这个地址，15 分钟内有效，只能领取一次。</p>
           <DeviceForm zone={zone} busy={disabled} submit={(host, name) => submit("invite", host, name)} label="生成专属命令"/>
         </> : <>
           <p>先在电脑上运行，再回来确认接入。重连已有电脑也用这条命令。</p>

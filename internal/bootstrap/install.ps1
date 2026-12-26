@@ -24,4 +24,4 @@
                 Write-Warning "Another command uses tm. Run: & '$shim' status"
             }
         }
-        if ($setupExit -ne 0) { throw 'Setup incomplete. Fix the reported step and run the same command again.' }
+        if ($setupExit -ne 0) { throw 'Setup incomplete. Follow the instructions above.' }

@@ -117,6 +117,7 @@ try {
     await dialog.getByPlaceholder("office").fill(prefix);
     await click("生成专属命令");
     await dialog.getByText(prefix + "." + zone, {exact: true}).waitFor();
+    await dialog.getByText(/tm reset/).waitFor();
     await click("Windows");
     await click("复制命令");
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /T3Invite='A{26}'/);

@@ -438,7 +438,7 @@ async function main() {
   // A new invitation must never replace a previously managed connection.
   if (invitation && fs.existsSync(config)) {
     installCLI();
-    console.log('已保留原接入配置，未领取新地址。可运行 tm status 查看状态，重连原地址请用通用命令。');
+    console.log('已保留原接入配置，未领取新地址。可运行 tm status 查看状态，重连原地址请用通用命令。要换新地址，请先运行 tm reset 清除本机接入配置。');
     return;
   }
   if (platform==='linux') {

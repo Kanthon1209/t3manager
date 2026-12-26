@@ -306,3 +306,42 @@ test('install tm once per user and control only the two managed services',async(
   await assert.rejects(tm('start',()=>assert.fail()),/尚未完成/);
   assert.equal(await tm('bogus',()=>assert.fail(),undefined,write),2);
 });
+
+test('tm reset requires confirmation and clears only a stopped, unchanged tunnel configuration',async()=>{
+  installCLI();
+  const cli=path.join(root,'bin','tm');
+  const {tm}=require(path.join(root,'tm.cjs'));
+  assert.match(run(cli,['help']),/tm reset/);
+  const retained=['managed.json','data/userdata/settings.json','provider-test/provider.key'];
+  for (const file of retained) {
+    fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true});
+    atomic(path.join(root,file),'keep');
+  }
+  atomic(config,'synthetic-credential');
+  const calls=[],log=[];
+  const control=(name,action)=>calls.push([name,action]);
+  const stopped=async()=>false;
+  const write=text=>log.push(text);
+  const yes=async()=>true;
+  const piped=spawnSync(cli,['reset'],{input:'RESET\n',encoding:'utf8'});
+  assert.equal(piped.status,1);
+  assert.match(piped.stderr,/交互式终端/);
+  assert.equal(await tm('reset',control,stopped,write,async()=>false),0);
+  assert.deepEqual(calls,[]);
+  await assert.rejects(tm('reset',()=>{throw Error('failed');},stopped,write,yes),/操作失败/);
+  await assert.rejects(tm('reset',control,async job=>!!job.config,write,yes),/端口/);
+  assert.equal(fs.readFileSync(config,'utf8'),'synthetic-credential');
+  await assert.rejects(tm('reset',control,stopped,write,async()=>{
+    atomic(config,'new-credential');
+    return true;
+  }),/配置已更改/);
+  assert.equal(fs.readFileSync(config,'utf8'),'new-credential');
+  calls.length=0;
+  assert.equal(await tm('reset',control,stopped,write,yes),0);
+  assert.deepEqual(calls,[['t3-manager-tunnel','close'],['t3-manager-server','close']]);
+  assert.equal(fs.existsSync(config),false);
+  for (const file of retained) assert.equal(fs.readFileSync(path.join(root,file),'utf8'),'keep');
+  assert.equal(await tm('reset',assert.fail,stopped,write,assert.fail),0);
+  await assert.rejects(tm('start',assert.fail,stopped,write),/专属命令/);
+  assert.doesNotMatch(log.join(''),/credential/);
+});
