@@ -76,6 +76,8 @@ func New(db *sql.DB, opt Options) http.Handler {
 	mux.HandleFunc("GET /api/enrollment", s.targets)
 	mux.HandleFunc("POST /api/enrollment", s.targets)
 	mux.HandleFunc("DELETE /api/enrollment", s.targets)
+	mux.HandleFunc("POST /api/enrollment/manage", s.manage)
+	mux.HandleFunc("POST /api/enrollment/device", s.device)
 	mux.HandleFunc("POST /api/enrollment/invite", s.invite)
 	mux.HandleFunc("POST /api/enrollment/revoke", s.revoke)
 	mux.HandleFunc("POST /api/enrollment/redeem", s.redeem)
@@ -175,7 +177,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var count int
-	if err = s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM devices WHERE revoked_at IS NULL").Scan(&count); err != nil {
+	if err = s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM devices WHERE unbound_at IS NULL").Scan(&count); err != nil {
 		w.WriteHeader(503)
 		return
 	}

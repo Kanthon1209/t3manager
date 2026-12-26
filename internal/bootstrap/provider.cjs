@@ -128,7 +128,7 @@ async function customProvider(ask,inspect) {
   return {dir,model,restart:changed || rotated};
 }
 
-async function chooseCodex(saved,ask=prompt,inspect=inspectCodex) {
+async function chooseCodex(saved,ask=prompt,inspect=inspectCodex,keep=false) {
   const original=path.resolve(process.env.CODEX_HOME || path.join(home,'.codex'));
   const dir=saved || original;
   const state={...await inspect(dir)};
@@ -140,6 +140,7 @@ async function chooseCodex(saved,ask=prompt,inspect=inspectCodex) {
   console.log('当前 Codex 方式：'+state.label);
   if (!state.usable) return customProvider(ask,inspect);
   if (state.needsEnv) console.log('此配置依赖环境变量。请确认后台服务可读取它，或选 1 单独配置密钥。');
+  if (keep) return {dir,model:state.custom ? state.model : undefined};
   const options = [
     '1 填写模型服务商'+(state.custom?'':'（默认）'),
     '2 保留当前设置'+(state.custom?'（默认）':''),

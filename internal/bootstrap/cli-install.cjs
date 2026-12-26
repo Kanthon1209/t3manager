@@ -16,7 +16,7 @@ function installCLI() {
     fs.chmodSync(target,0o700);
     unixCommandPath(bin);
   }
-  console.log('本机命令已安装，可用 tm version、tm status、tm close、tm start 和 tm reset。');
+  console.log('运行 tm 查看设备，tm pair 获取配对码，tm help 查看所有命令。');
 }
 
 function unixCommandPath(bin) {

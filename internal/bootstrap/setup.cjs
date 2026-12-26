@@ -346,7 +346,8 @@ async function pair(invite='',redeem=waitForProfile) {
   }
   const nonce = random();
   const code = sha(nonce).slice(0,32);
-  const link = origin + '/#pair=' + code;
+  const computer=os.hostname().replace(/[\x00-\x1f\x7f]/g,'').slice(0,48);
+  const link = origin + '/#pair=' + code + '&computer=' + encodeURIComponent(computer) + '&os=' + platform;
   console.log('请在 10 分钟内打开链接并确认接入，保持终端运行。\n' + link);
   if (!process.env.SSH_CONNECTION && (win || mac || process.env.DISPLAY || process.env.WAYLAND_DISPLAY)) {
     const opener = win ? 'explorer.exe' : mac ? 'open' : 'xdg-open';
@@ -371,31 +372,6 @@ function tunnelConfig(p,password) {
     'customDomains = ["'+p.host+'"]',''
   ].join('\n');
 }
-function workspaceOrigin(text) {
-  const host = text.match(/^customDomains = \["([a-z0-9.-]+)"\]$/m)?.[1];
-  if (!host || !host.split('.').every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))
-    throw Error('无法确认工作区域名，请检查本机接入配置。');
-  return 'https://' + host;
-}
-
-// Keep the pairing credential local to this interactive run. Never relay CLI
-// diagnostics or the complete JSON response to the console or management API.
-function showWorkspacePairing(data, workspace, terminal=process.stdout, execute=run) {
-  if (!terminal.isTTY) throw Error('请在交互式终端中获取 T3 配对码。');
-  try {
-    const result = execute(tools.t3,[
-      'auth','pairing','create','--base-dir',data,'--ttl','5m','--base-url',workspace,'--json'
-    ],{timeout:20000,maxBuffer:65536,stdio:['ignore','pipe','pipe']});
-    const {credential,pairUrl} = JSON.parse(result);
-    if (typeof credential!=='string' || !/^[a-zA-Z0-9_-]{6,128}$/.test(credential) ||
-        pairUrl!==workspace+'/pair#token='+credential) throw Error();
-    terminal.write('请在 5 分钟内打开下方链接，或在 T3 页面输入一次性配对码。请勿转发或截图。\n'+
-      pairUrl+'\nT3 配对码（Token）  '+credential+'\n');
-  } catch {
-    throw Error('隧道已连接，但未能显示 T3 配对码。请在本机重新运行接入命令。');
-  }
-}
-
 async function startTunnel() {
   if (!fs.existsSync(config)) {
     if (!await available(3774)) throw Error('Local status port 3774 is busy.');
@@ -430,16 +406,52 @@ async function main() {
   if (invitation && !/^[A-Z2-7]{26}$/.test(invitation))
     throw Error('专属命令不完整，请重新复制。');
   const marker = path.join(root,'managed.json');
-  const saved = fs.existsSync(marker) ? JSON.parse(fs.readFileSync(marker)) : null;
-  if (saved && saved.origin!==origin)
+  let saved;
+  try { saved = fs.existsSync(marker) ? JSON.parse(fs.readFileSync(marker)) : null; }
+  catch { throw Error('管理台来源文件损坏。请恢复 managed.json 后重试，原配置已保留。'); }
+  if (fs.existsSync(marker) && saved?.origin!==origin)
     throw Error('Already managed by a different server.');
   if (!fs.existsSync(marker) && (fs.existsSync(config) || !await available(3773)))
     throw Error('An existing service or configuration was found. Port 3773 must be free. Nothing was replaced.');
-  // A new invitation must never replace a previously managed connection.
-  if (invitation && fs.existsSync(config)) {
-    installCLI();
-    console.log('已保留原接入配置，未领取新地址。可运行 tm status 查看状态，重连原地址请用通用命令。要换新地址，请先运行 tm reset 清除本机接入配置。');
+  const updating=process.env.T3_MANAGER_UPDATE==='1';
+  const configure=process.env.T3_MANAGER_CONFIGURE==='1';
+  delete process.env.T3_MANAGER_CONFIGURE;
+  delete process.env.T3_MANAGER_UPDATE;
+  if (saved) installCLI();
+  if (updating) {
+    if (!saved) throw Error('请先运行接入命令。');
+    console.log('本机 tm 已更新。服务运行状态保持不变。');
     return;
+  }
+  if (configure && !fs.existsSync(config)) throw Error('请先运行接入命令。');
+  let binding;
+  if (saved && fs.existsSync(config)) {
+    const text=fs.readFileSync(config,'utf8');
+    try { binding=await deviceInfo(text,origin); }
+    catch (error) {
+      const detail=error.message+' 配置已保留。可运行 tm status 排查，本机配置损坏时用 tm reset 重新接入。';
+      if (invitation) {
+        console.log('未使用邀请。'+detail);
+        return;
+      }
+      throw Error(detail);
+    }
+    if (invitation && !binding.revoked) {
+      console.log('已保留原接入配置，未使用邀请。运行 tm 查看设备，改名或换地址请在管理台编辑设备。需要解除原绑定时用 tm logout。');
+      return;
+    }
+    if (binding.paused) {
+      console.log('管理台已暂停此设备，请先在设备详情恢复访问。');
+      return;
+    }
+    if (binding.revoked) {
+      console.log('设备已经解绑。清除旧凭据后可重新接入，保留工作区数据。');
+      if (configure || fs.readFileSync(config,'utf8')!==text) return;
+      const {tm}=require(path.join(root,'tm.cjs'));
+      await tm('reset');
+      if (fs.existsSync(config)) return;
+      binding=undefined;
+    }
   }
   if (platform==='linux') {
     if (spawnSync('systemctl',['--user','show-environment'],quiet).status !== 0)
@@ -451,20 +463,25 @@ async function main() {
   }
   if (!fs.existsSync(config) && !await available(3774)) throw Error('Local status port 3774 is busy.');
   await prepareTools();
-  const selection = await chooseCodex(saved?.codexHome);
+  const selection = await chooseCodex(saved?.codexHome,prompt,inspectCodex,!!saved?.codexHome && !configure);
   const data = path.join(root,'data');
   if (!fs.existsSync(marker) && !await available(3773)) throw Error('Port 3773 became busy. No tunnel was created.');
   const picker = syncModel(data,selection,saved?.picker);
-  writeChanged(marker,JSON.stringify({origin,codexHome:selection.dir,picker}));
-  installCLI();
+  writeChanged(marker,JSON.stringify({origin,codexHome:selection.dir,picker,t3:tools.t3}));
+  if (!saved) installCLI();
   service('server',[tools.t3,'serve','--mode','web','--host','127.0.0.1','--port','3773','--base-dir',data,'--no-browser'],selection);
   await waitUntil(t3Ready,'T3 did not report an unauthenticated session on 127.0.0.1:3773.');
   if (win) await waitUntil(()=>ownsListener('server',3773),
     'T3 端口未由后台任务接管。请检查任务计划程序和本机端口 3773。');
   console.log('T3 is ready. Checking the gateway...');
-  const workspace = await startTunnel();
+  await startTunnel();
+  const current=await deviceInfo(fs.readFileSync(config,'utf8'),origin);
+  if (current.revoked || current.paused) throw Error('绑定已变更，请在管理台核对设备状态。');
+  const workspace='https://'+current.workspace;
+  console.log('设备 '+(current.name||'')+'  访问地址 https://'+current.host);
   console.log('T3 和隧道已连接，已设置自动启动。');
-  if (win) console.log('后台任务已接管。保存配对码后可关闭窗口，重启后登录此账号会自动重连。');
-  showWorkspacePairing(data,workspace);
+  if (win) console.log('后台任务已接管，重启后登录此账号会自动重连。');
+  if (binding) console.log('已恢复原有接入。需要新的配对码时运行 tm pair。');
+  else showWorkspacePairing(data,workspace);
 }
 main().catch(error=>{console.error(error.message);process.exitCode=1;});

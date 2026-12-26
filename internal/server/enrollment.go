@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
-	"strconv"
+
 	"strings"
 	"sync"
 	"time"
@@ -57,10 +57,11 @@ func Profiles(path string) ([]Profile, error) {
 }
 
 type grant struct {
-	invited bool
-	name    string
-	code    string
-	until   time.Time
+	replaceID, revision int64
+	invited             bool
+	name                string
+	code                string
+	until               time.Time
 }
 type enrollment struct {
 	mu      sync.Mutex
@@ -99,9 +100,12 @@ func readJSON(w http.ResponseWriter, r *http.Request, body any) bool {
 }
 
 type target struct {
-	InviteUntil *time.Time `json:"inviteUntil,omitempty"`
-	Name        string     `json:"name,omitempty"`
-	RevokedAt   *time.Time `json:"revokedAt,omitempty"`
+	device
+	PendingUntil *time.Time `json:"pendingUntil,omitempty"`
+	Transfer     bool       `json:"transfer,omitempty"`
+	InviteUntil  *time.Time `json:"inviteUntil,omitempty"`
+	Name         string     `json:"name,omitempty"`
+	RevokedAt    *time.Time `json:"revokedAt,omitempty"`
 	sample
 	LastSeen *time.Time `json:"lastSeen,omitempty"`
 	Host     string     `json:"host"`
@@ -138,22 +142,31 @@ func (s *server) invite(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	var raw [16]byte
-	rand.Read(raw[:])
-	secret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw[:])
 	e := &s.enrollment
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := time.Now().UTC()
 	e.prune(now)
-	s.approve(w, r, form.Host, form.Name, invitationCode(secret), secret)
+	s.approve(w, r, form.Host, form.Name, "", true)
+}
+
+func (s *server) issue(w http.ResponseWriter, host, name string, id, revision int64) {
+	var raw [16]byte
+	rand.Read(raw[:])
+	secret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw[:])
+	until := time.Now().UTC().Add(15 * time.Minute)
+	s.enrollment.pending[host] = grant{code: invitationCode(secret), name: name, until: until, invited: true, replaceID: id, revision: revision}
+	respond(w, map[string]any{"host": host, "invite": secret, "expiresAt": until})
 }
 
 func (s *server) targets(w http.ResponseWriter, r *http.Request) {
 	if !s.admin(w, r) {
 		return
 	}
-	var form struct{ Host, Code, Name string }
+	var form struct {
+		Host, Code, Name string
+		PendingUntil     *time.Time
+	}
 	if r.Method != "GET" && !readJSON(w, r, &form) {
 		return
 	}
@@ -166,6 +179,13 @@ func (s *server) targets(w http.ResponseWriter, r *http.Request) {
 	defer e.mu.Unlock()
 	now := time.Now()
 	e.prune(now)
+	if r.Method == "DELETE" {
+		g := e.pending[form.Host]
+		if (form.PendingUntil != nil && !g.until.Equal(*form.PendingUntil)) || (g.replaceID != 0 && form.PendingUntil == nil) {
+			w.WriteHeader(409)
+			return
+		}
+	}
 	for _, g := range e.pending {
 		if r.Method == "POST" && g.code == form.Code {
 			w.WriteHeader(409)
@@ -173,7 +193,7 @@ func (s *server) targets(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Method != "GET" && s.Zone.Prefix(form.Host) != "" {
-		s.approve(w, r, form.Host, form.Name, form.Code, "")
+		s.approve(w, r, form.Host, form.Name, form.Code, false)
 		return
 	}
 	if form.Name != "" {
@@ -196,6 +216,10 @@ func (s *server) targets(w http.ResponseWriter, r *http.Request) {
 		pending := e.pending[p.Host].until.After(now)
 		if r.Method == "GET" {
 			t := target{Host: p.Host, Claimed: claimed, Pending: pending, LastSeen: lastSeen, sample: sample{State: "unregistered"}}
+			if pending {
+				until := e.pending[p.Host].until
+				t.PendingUntil = &until
+			}
 			if claimed {
 				t.sample = s.Monitor.current(p.Host, now)
 			}
@@ -273,10 +297,15 @@ func (s *server) redeem(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		digest := sha256.Sum256([]byte(code))
-		var id int64
-		err := s.db.QueryRowContext(r.Context(), "INSERT INTO devices(name,display_name,approval_digest,registered_at) VALUES ($1,NULLIF($2,''),$3,now()) ON CONFLICT DO NOTHING RETURNING id", p.Host, g.name, digest[:]).Scan(&id)
+		var err error
+		if g.name != "" {
+			p, err = s.register(r.Context(), host, g, digest[:])
+		} else {
+			var id int64
+			err = s.db.QueryRowContext(r.Context(), "INSERT INTO devices(name,approval_digest,registered_at) VALUES ($1,$2,now()) ON CONFLICT DO NOTHING RETURNING id", host, digest[:]).Scan(&id)
+		}
 		if errors.Is(err, sql.ErrNoRows) {
-			delete(e.pending, p.Host)
+			delete(e.pending, host)
 			w.WriteHeader(409)
 			return
 		}
@@ -284,10 +313,7 @@ func (s *server) redeem(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(503)
 			return
 		}
-		delete(e.pending, p.Host)
-		if g.name != "" {
-			p.Token = s.Zone.Token(host, strconv.FormatInt(id, 10))
-		}
+		delete(e.pending, host)
 		respond(w, p)
 		return
 	}

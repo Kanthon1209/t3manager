@@ -41,6 +41,10 @@ test "$(compose exec -T database psql -U postgres -d manager -Atc "SELECT rolsup
 
 # Reproduce the previous core schema before upgrading. Keep a legacy device.
 compose exec -T database psql -v ON_ERROR_STOP=1 -U postgres -d manager <<'SQL'
+DROP TRIGGER legacy_access ON devices;
+DROP FUNCTION sync_legacy_access();
+DROP TABLE device_events, workspace_origins;
+ALTER TABLE devices DROP COLUMN unbound_at, DROP COLUMN address, DROP COLUMN browser_host, DROP COLUMN paused_at, DROP COLUMN route_epoch, DROP COLUMN revision;
 ALTER TABLE devices DROP COLUMN display_name, DROP COLUMN revoked_at, DROP COLUMN approval_digest, DROP COLUMN registered_at;
 INSERT INTO devices(name) VALUES ('fixed.example.org');
 SQL

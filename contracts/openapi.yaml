@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: T3 Manager
-  version: 0.11.0
+  version: 0.12.0
 paths:
   /api/health:
     get:
@@ -91,7 +91,13 @@ paths:
                   required: [host, claimed, pending, connection]
                   properties:
                     host: {type: string, format: hostname}
+                    id: {type: integer, minimum: 1, description: Immutable dynamic registration ID}
+                    revision: {type: integer, minimum: 1, description: Pass this value with every management operation}
                     name: {type: string, maxLength: 48}
+                    workspace: {type: string, format: hostname, description: Browser origin hostname for a registered dynamic device. The public host may redirect here.}
+                    pausedAt: {type: string, format: date-time}
+                    transfer: {type: boolean, description: A transfer is awaiting redemption while this device retains access}
+                    pendingUntil: {type: string, format: date-time, description: Include this exact value to cancel the current reservation}
                     revokedAt: {type: string, format: date-time}
                     claimed: {type: boolean}
                     pending: {type: boolean}
@@ -142,13 +148,14 @@ paths:
               required: [host]
               properties:
                 host: {type: string, format: hostname}
+                pendingUntil: {type: string, format: date-time, description: Required for transfers. Older clients may omit for ordinary reservations.}
       responses:
         '204': {description: Cancelled}
         '400': {description: Invalid input}
         '401': {description: Session required}
         '403': {description: Origin rejected}
         '404': {description: Unknown host}
-        '409': {description: Already claimed}
+        '409': {description: Already claimed or reservation changed}
         '415': {description: Expected JSON}
         '503': {description: Service unavailable}
   /api/enrollment/invite:
@@ -173,21 +180,95 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [host, invite, expiresAt]
-                properties:
-                  host: {type: string, format: hostname}
-                  invite: {type: string, pattern: '^[A-Z2-7]{26}$', format: password}
-                  expiresAt: {type: string, format: date-time}
+                $ref: '#/components/schemas/Invitation'
         '400': {description: Invalid name or subdomain}
         '401': {description: Session required}
         '403': {description: Origin rejected}
         '409': {description: Address in use}
         '415': {description: Expected JSON}
         '503': {description: Service unavailable}
+  /api/enrollment/manage:
+    post:
+      operationId: manageDevice
+      security: [{session: []}]
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, revision, host, action]
+              properties:
+                id: {type: integer, minimum: 1}
+                revision: {type: integer, minimum: 1}
+                host: {type: string, format: hostname, description: Current public address}
+                action: {type: string, enum: [edit, pause, resume, transfer, revoke]}
+                name: {type: string, minLength: 1, maxLength: 48}
+                address: {type: string, format: hostname, description: Desired public address. The ws- prefix is reserved for isolated workspaces.}
+              if: {properties: {action: {const: edit}}}
+              then: {required: [name, address]}
+      responses:
+        '200':
+          description: Single-use transfer invitation. Replacement is atomic at redemption. Never log this response.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Invitation'}
+        '204': {description: Device edited, paused, resumed or permanently unbound}
+        '400': {description: Invalid input}
+        '401': {description: Session required}
+        '403': {description: Origin rejected}
+        '409': {description: Device changed, action unavailable or address in use}
+        '415': {description: Expected JSON}
+        '503': {description: Service unavailable}
+  /api/enrollment/device:
+    post:
+      operationId: deviceSelfService
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [host, action, proof]
+              properties:
+                host: {type: string, format: hostname, description: Immutable tunnel hostname from the original profile}
+                action: {type: string, enum: [status, logout]}
+                proof:
+                  type: string
+                  pattern: '^[a-f0-9]{64}$'
+                  writeOnly: true
+                  description: Lowercase hex HMAC-SHA256 of tm/v1/{action}/{host} keyed by the ASCII tunnel token. Never log or forward.
+      responses:
+        '200':
+          description: Current dynamic binding for this device
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name, host, workspace, paused, version]
+                properties:
+                  id: {type: integer, minimum: 1}
+                  name: {type: string}
+                  host: {type: string, format: hostname}
+                  workspace: {type: string, format: hostname}
+                  paused: {type: boolean}
+                  version: {type: string}
+        '204': {description: Binding removed and address released}
+        '400': {description: Invalid input}
+        '403': {description: Origin or proof rejected}
+        '409': {description: Binding changed}
+        '410': {description: This registration has already been unbound}
+        '415': {description: Expected JSON}
+        '503': {description: Service unavailable}
   /api/enrollment/revoke:
     post:
       operationId: revokeWorkspace
+      deprecated: true
+      description: Only for unchanged original addresses at revision 1. Use manageDevice with the current ID and revision.
       security: [{session: []}]
       parameters: [{$ref: '#/components/parameters/Origin'}]
       requestBody:
@@ -227,7 +308,7 @@ paths:
                 nonce: {type: string, pattern: '^[0-9a-f]{64}$', writeOnly: true}
       responses:
         '200':
-          description: Device-only tunnel configuration. Never log this response.
+          description: Device-only tunnel configuration. The immutable host can differ from the public address. Never log this response.
           content:
             application/json:
               schema:
@@ -246,6 +327,14 @@ paths:
         '415': {description: Expected JSON}
         '503': {description: Service unavailable}
 components:
+  schemas:
+    Invitation:
+      type: object
+      required: [host, invite, expiresAt]
+      properties:
+        host: {type: string, format: hostname}
+        invite: {type: string, pattern: '^[A-Z2-7]{26}$', format: password}
+        expiresAt: {type: string, format: date-time}
   parameters:
     Origin:
       in: header

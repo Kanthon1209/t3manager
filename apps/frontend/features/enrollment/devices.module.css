@@ -129,3 +129,4 @@
   .filters { width: 100%; justify-content: space-between; }
   .filters button { flex: auto; padding: 0 4px; }
 }
+.badge[data-state="paused"] { color: #834d08; background: #fff4dc; }

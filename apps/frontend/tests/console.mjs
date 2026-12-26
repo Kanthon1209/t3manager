@@ -15,9 +15,9 @@ try {
   let signedIn = false;
   let unavailable = false;
   const devices = [
-    {host: "desk." + zone, name: "办公电脑", claimed: true, connection: "online"},
+    {id: 12, revision: 1, host: "desk." + zone, name: "办公电脑", claimed: true, connection: "online"},
     {host: "fixed.example.org", claimed: true, connection: "offline"},
-    {host: "old." + zone, name: "旧电脑", claimed: true, revokedAt: new Date().toISOString()},
+    {id: 13, revision: 1, host: "old." + zone, name: "旧电脑", claimed: true, revokedAt: new Date().toISOString()},
   ];
   const code = "abcdef12".repeat(4);
   const launcher = "& { 'https://nodejs.org/dist/'; '" + origin + "/install.ps1' }";
@@ -50,17 +50,34 @@ try {
     if (path === "/api/enrollment/invite") {
       const {name, host} = req.postDataJSON();
       const expiresAt = new Date(Date.now() + 900000).toISOString();
-      devices.push({name, host, pending: true, inviteUntil: expiresAt});
+      devices.push({name, host, pending: true, pendingUntil: expiresAt, inviteUntil: expiresAt});
       return route.fulfill({json: {host, invite: "A".repeat(26), expiresAt}});
     }
     if (path === "/api/enrollment") {
       const data = req.postDataJSON();
       if (method === "POST") approved = data;
-      if (method === "DELETE") devices.splice(devices.findIndex(t => t.host === data.host), 1);
+      if (method === "DELETE") {
+        const index = devices.findIndex(t => t.host === data.host);
+        assert.equal(data.pendingUntil,devices[index].pendingUntil);
+        if (devices[index].transfer) { delete devices[index].pendingUntil; delete devices[index].transfer; delete devices[index].inviteUntil; }
+        else devices.splice(index, 1);
+      }
       return route.fulfill({status: 204});
     }
-    if (path === "/api/enrollment/revoke") {
-      devices[0].revokedAt = new Date().toISOString();
+    if (path === "/api/enrollment/manage") {
+      const d = devices[0];
+      const {action,host,id,revision,name,address} = req.postDataJSON();
+      assert.deepEqual([host,id,revision],[d.host,d.id,d.revision]);
+      if (action === "transfer") {
+        d.transfer = true;
+        d.pendingUntil = d.inviteUntil = new Date(Date.now()+900000).toISOString();
+        return route.fulfill({json:{host,invite:"B".repeat(26),expiresAt:d.inviteUntil}});
+      }
+      if (action === "pause") d.pausedAt = new Date().toISOString();
+      if (action === "resume") delete d.pausedAt;
+      if (action === "edit") Object.assign(d,{name,host:address});
+      if (action === "revoke") d.revokedAt = new Date().toISOString();
+      d.revision++;
       return route.fulfill({status: 204});
     }
     if (path === "/" || path.startsWith("/_next/static/") || path === "/icon.svg") {
@@ -74,12 +91,14 @@ try {
   const rows = page.locator("main ul > li");
   const fit = async () => assert.equal(await page.evaluate(() =>
     [document.documentElement, ...document.querySelectorAll("dialog[open]")].every(el => el.scrollWidth <= el.clientWidth + 1)), true);
-  await page.goto(origin + "/#pair=" + code);
+  await page.goto(origin + "/#pair=" + code + "&computer=Desk&os=win32");
   await page.getByLabel("账号", {exact: true}).fill("admin");
   await page.getByLabel("密码", {exact: true}).fill("example");
   await click("登录");
   await dialog.getByText(code).waitFor();
   assert.equal(new URL(page.url()).hash, "");
+  assert.equal(await dialog.getByPlaceholder("办公电脑").inputValue(),"Desk");
+  assert.equal(await dialog.getByPlaceholder("office").inputValue(),"desk-2");
   await dialog.getByPlaceholder("办公电脑").fill("新电脑");
   await dialog.getByPlaceholder("office").fill("NEW");
   await click("确认接入");
@@ -90,7 +109,7 @@ try {
   await page.getByRole("searchbox").fill("FIXED.");
   assert.equal(await rows.count(), 1);
   await page.getByRole("searchbox").clear();
-  await page.getByRole("button", {name: /^已撤销/}).click();
+  await page.getByRole("button", {name: /^已解绑/}).click();
   await rows.getByText("旧电脑").waitFor();
   await page.getByRole("button", {name: /^全部/}).click();
   await fit();
@@ -112,12 +131,12 @@ try {
     await dialog.getByText("查看完整命令").click();
     assert.equal(await dialog.locator("code").innerText(), launcher);
     await fit();
-    await click("专属命令");
+    await click("快速邀请 · 预先指定名称和地址");
     await dialog.getByPlaceholder("办公电脑").fill(prefix);
     await dialog.getByPlaceholder("office").fill(prefix);
-    await click("生成专属命令");
+    await click("生成邀请");
     await dialog.getByText(prefix + "." + zone, {exact: true}).waitFor();
-    await dialog.getByText(/tm reset/).waitFor();
+    await dialog.getByText(/tm logout/).waitFor();
     await click("Windows");
     await click("复制命令");
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /T3Invite='A{26}'/);
@@ -149,10 +168,35 @@ try {
   await click("重试");
   await page.getByRole("link", {name: "进入工作区"}).waitFor();
   await click("查看 办公电脑 的详情");
-  await click("撤销访问");
+  await click("暂停访问");
+  await click("确认暂停");
+  await rows.getByText("已暂停",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("link",{name:"进入工作区"}).count(),0);
+  await click("查看 办公电脑 的详情");
+  await click("恢复访问");
+  await click("确认恢复");
+  await page.getByRole("link",{name:"进入工作区"}).waitFor();
+  await click("查看 办公电脑 的详情");
+  await click("编辑名称和地址");
+  await dialog.getByPlaceholder("办公电脑").fill("工作电脑");
+  await dialog.getByPlaceholder("office").fill("office");
+  await click("保存修改");
+  await rows.getByText("office."+zone,{exact:true}).waitFor();
+  await click("查看 工作电脑 的详情");
+  await click("换绑到新电脑");
+  await click("生成换绑邀请");
+  await dialog.getByText("office."+zone,{exact:true}).waitFor();
+  await click("关闭");
+  await rows.getByText("等待新电脑接入").waitFor();
+  await click("查看 工作电脑 的详情");
+  await click("取消授权");
+  await click("确认取消授权");
+  await rows.getByText("等待新电脑接入").waitFor({state:"hidden"});
+  await click("查看 工作电脑 的详情");
+  await click("解除绑定");
   assert.equal(devices[0].revokedAt, undefined);
-  await click("确认撤销访问");
-  await rows.getByText("办公电脑", {exact: true}).waitFor({state: "hidden"});
+  await click("确认解绑");
+  await rows.getByText("工作电脑", {exact: true}).waitFor({state: "hidden"});
   await click("退出登录");
   await page.getByRole("heading", {name: "登录"}).waitFor();
   assert.deepEqual(errors, []);

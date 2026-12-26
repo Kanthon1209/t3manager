@@ -100,13 +100,13 @@ func (m *Monitor) current(host string, now time.Time) sample {
 
 func (m *Monitor) check(ctx context.Context, db *sql.DB, host string) {
 	var claimed bool
-	if db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM devices WHERE name=$1 AND revoked_at IS NULL)", host).Scan(&claimed) != nil || !claimed {
+	if db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM devices WHERE COALESCE(browser_host,name)=$1 AND unbound_at IS NULL AND paused_at IS NULL)", host).Scan(&claimed) != nil || !claimed {
 		return
 	}
 	state := m.probe(ctx, host)
 	now := time.Now().UTC()
 	if state == "online" {
-		if _, err := db.ExecContext(ctx, "UPDATE devices SET last_seen=$1 WHERE name=$2 AND revoked_at IS NULL", now, host); err != nil {
+		if _, err := db.ExecContext(ctx, "UPDATE devices SET last_seen=$1 WHERE COALESCE(browser_host,name)=$2 AND unbound_at IS NULL AND paused_at IS NULL", now, host); err != nil {
 			return
 		}
 	}
@@ -128,7 +128,7 @@ func (m *Monitor) Run(ctx context.Context, db *sql.DB, profiles []Profile, zone 
 		slots := make(chan struct{}, 8)
 		targets := profiles
 		if zone != nil {
-			if rows, err := db.QueryContext(ctx, "SELECT name FROM devices WHERE display_name IS NOT NULL AND revoked_at IS NULL"); err == nil {
+			if rows, err := db.QueryContext(ctx, "SELECT browser_host FROM devices WHERE display_name IS NOT NULL AND unbound_at IS NULL AND paused_at IS NULL"); err == nil {
 				for rows.Next() {
 					var host string
 					if rows.Scan(&host) == nil && zone.Prefix(host) != "" {

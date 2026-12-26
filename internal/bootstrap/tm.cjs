@@ -31,6 +31,7 @@ function windowsCommand(name,action) {
     'Enable-ScheduledTask -InputObject $task | Out-Null',
     'if ($task.State -ne "Running") { Start-ScheduledTask -InputObject $task }'
   );
+  else if (action==='enabled') script.push('if ($task.Settings.Enabled) { "enabled" }');
   else script.push('if ($task.State -eq "Running") { "running" }');
   return script.join('; ');
 }
@@ -65,14 +66,14 @@ function service(name,action,platform=process.platform,run=execute) {
   run('systemctl',['--user',action==='close'?'disable':'enable','--now',unit]);
 }
 
-async function confirmReset() {
+async function confirmReset(word='RESET') {
   if (!process.stdin.isTTY || !process.stdout.isTTY)
-    throw Error('请在交互式终端中运行 tm reset。');
+    throw Error('请在交互式终端中确认操作。');
   const input=require('node:readline').createInterface({input:process.stdin,output:process.stdout});
   try {
-    input.setPrompt('输入 RESET 确认清除，其他输入取消：');
+    input.setPrompt('输入 '+word+' 确认，其他输入取消：');
     input.prompt();
-    for await (const line of input) return line==='RESET';
+    for await (const line of input) return line===word;
     return false;
   } finally { input.close(); }
 }
@@ -107,35 +108,141 @@ async function changeServices(action,control,probe) {
   throw Error('服务未停止或端口仍被占用，请检查后台任务。');
 }
 
-async function reset(control,probe,log,confirm) {
+// Use the same pinned HTTPS management origin as installation. Never use an
+// address supplied by a device profile, command argument or redirect.
+async function runInstaller(action,request=fetch,launch=spawnSync) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error('请在交互式终端中更新。');
+  const win=process.platform==='win32';
+  const response=await request(tmOrigin+(win?'/win':'/install.sh'),{
+    redirect:'error',signal:AbortSignal.timeout(30000)
+  });
+  if (response.status!==200 || !response.headers.get('content-type')?.startsWith('text/plain'))
+    throw Error('无法下载管理台安装脚本。');
+  const body=await response.text();
+  if (!body.startsWith(win?'& {':'#!/bin/sh\n') || !body.includes(tmOrigin)) throw Error('安装脚本来源不匹配。');
+  const env={...process.env};
+  delete env.T3_INVITE;
+  delete env.T3_MANAGER_UPDATE;
+  delete env.T3_MANAGER_CONFIGURE;
+  env[action==='update'?'T3_MANAGER_UPDATE':'T3_MANAGER_CONFIGURE']='1';
+  const dir=fs.mkdtempSync(path.join(__dirname,'upgrade-'));
+  const file=path.join(dir,win?'install.ps1':'install.sh');
+  try {
+    if (!win) fs.writeFileSync(file,body,{mode:0o600});
+    const result=win ? launch('powershell.exe',['-NoProfile','-Command',body],{env,stdio:'inherit'}) :
+      launch('/bin/sh',[file],{env,stdio:'inherit'});
+    if (result.status!==0) throw Error('更新未完成，请检查上方提示。');
+    return 0;
+  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+}
+
+function autostart(name) {
+  if (process.platform==='win32') return execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+    windowsCommand(name,'enabled')])==='enabled';
+  if (process.platform==='darwin') {
+    const label='org.t3manager.'+name;
+    const state=execute('launchctl',['print-disabled','gui/'+process.getuid()]);
+    return fs.existsSync(path.join(os.homedir(),'Library/LaunchAgents',label+'.plist')) &&
+      !state.split('\n').some(line=>line.includes('"'+label+'"') && /=>\s*(true|disabled)/.test(line));
+  }
+  return spawnSync('systemctl',['--user','is-enabled','--quiet',name+'.service']).status===0;
+}
+
+async function localPair(probe) {
+  if (!process.stdout.isTTY || !process.stdin.isTTY) throw Error('请在交互式终端获取配对码。');
+  if (!fs.existsSync(config)) throw Error('请先运行接入命令。');
+  const info=await deviceInfo(fs.readFileSync(config,'utf8'),tmOrigin);
+  if (info.revoked) throw Error('设备已解绑，请重新接入。');
+  if (info.paused) throw Error('设备已暂停，请在管理台恢复访问。');
+  if (!await probe(jobs.server) || !await probe(jobs.tunnel)) throw Error('工作区未就绪，请先运行 tm start。');
+  let saved;
+  try { saved=JSON.parse(fs.readFileSync(path.join(__dirname,'managed.json'))); } catch { /* repair below */ }
+  if (saved?.origin!==tmOrigin || typeof saved.t3!=='string' || !path.isAbsolute(saved.t3) || !fs.existsSync(saved.t3))
+    throw Error('请先运行一次通用接入命令以确认本机 T3 路径。');
+  const run=(file,args,options)=>{
+    const result=spawnSync(file,args,{...options,encoding:'utf8',windowsHide:true});
+    if (result.status!==0) throw Error();
+    return result.stdout;
+  };
+  showWorkspacePairing(path.join(__dirname,'data'),'https://'+info.workspace,process.stdout,run,saved.t3);
+  return 0;
+}
+
+async function summary(control,probe,log) {
+  log('T3 Manager '+tmVersion);
+  if (!fs.existsSync(config)) { log('尚未接入。请在管理台复制接入命令。');return 1; }
+  let available=true;
+  try {
+    const info=await deviceInfo(fs.readFileSync(config,'utf8'),tmOrigin);
+    available=!info.revoked && !info.paused;
+    if (info.revoked) log('此设备已解绑。重新运行接入命令可清理旧配置。');
+    else {
+      if (info.id) log('设备  '+info.name+'  #'+info.id);
+      log('访问地址  https://'+info.host);
+      if (info.paused) log('管理台已暂停访问。');
+      if (info.version && info.version!==tmVersion) log('管理台版本不同，运行 tm update 同步。');
+    }
+  } catch (err) { log(err.message);available=false; }
+  const code=await tm('status',control,probe,log);
+  try { log('自动启动  '+(services.every(key=>autostart('t3-manager-'+key))?'已启用':'未全部启用')); }
+  catch { log('自动启动  状态不可用'); }
+  log('运行 tm help 查看命令。');
+  return available?code:1;
+}
+
+async function reset(control,probe,log,confirm,logout=false) {
   const before=fs.lstatSync(config,{throwIfNoEntry:false});
   if (!before) {
     log('本机没有接入配置，可直接运行新的接入命令。');
     return 0;
   }
   if (!before.isFile()) throw Error('接入配置不是普通文件，未清除。');
-  log('将断开工作区、暂停自启并删除本机隧道凭据。重新接入需使用新地址。');
-  log('保留工作区数据、T3 配对和 Codex 设置。此操作不会撤销管理台的旧入口。');
-  if (!await confirm()) {
+  const text=logout?fs.readFileSync(config,'utf8'):null;
+  log('将断开工作区、暂停自启并清除本机隧道凭据。保留工作区数据、T3 配对和 Codex 设置。');
+  log(logout?'同时解除管理台绑定并释放地址，原凭据将失效。':'只清除本机配置，管理台的旧入口仍需单独解绑。');
+  if (!await confirm(logout?'LOGOUT':'RESET')) {
     log('已取消，未更改接入配置。');
     return 0;
   }
+  const unchanged=()=>{
+    const current=fs.lstatSync(config,{throwIfNoEntry:false});
+    if (!current?.isFile() || current.dev!==before.dev || current.ino!==before.ino || current.mtimeMs!==before.mtimeMs ||
+        (logout && fs.readFileSync(config,'utf8')!==text))
+      throw Error('接入配置已更改，未清除。请检查是否正在重新接入。');
+  };
+  unchanged();
+  if (logout) {
+    await deviceInfo(text,tmOrigin,'logout');
+    log('管理台已解绑，正在清理本机配置。若停止失败，请排查后运行 tm reset。');
+    unchanged();
+  }
   await changeServices('close',control,probe);
-  const current=fs.lstatSync(config);
-  if (current.dev!==before.dev || current.ino!==before.ino || current.mtimeMs!==before.mtimeMs)
-    throw Error('接入配置已更改，未清除。请检查是否正在重新接入。');
+  unchanged();
   fs.unlinkSync(config);
-  log('已清除本机接入配置并暂停自启。请在管理台撤销旧入口，用新地址生成专属命令或运行通用命令接入。');
+  log(logout?'已解除绑定，已清除本机接入配置。':'已清除本机接入配置并暂停自启。旧入口仍需在管理台解绑。');
   return 0;
 }
 
-async function tm(action,control=service,probe=action==='reset'?portBusy:reachable,log=console.log,confirm=confirmReset) {
+async function tm(action,control=service,probe=['reset','logout','restart','close','stop'].includes(action)?portBusy:reachable,log=console.log,confirm=confirmReset) {
+  if (!action) return summary(control,probe,log);
+  if (action==='stop') action='close';
+  if (action==='pair') return localPair(probe);
+  if (action==='update' || action==='configure') return runInstaller(action);
+  if (action==='logout' || action==='reset') return reset(control,probe,log,confirm,action==='logout');
+  if (action==='restart') {
+    if (!fs.existsSync(config)) throw Error('请先运行接入命令。');
+    await changeServices('close',control,probe);
+    action='start';
+  }
   if (action==='version') {
     log('T3 Manager '+tmVersion+'  Node.js '+process.version);
     return 0;
   }
-  if (!['start','close','status','reset'].includes(action)) {
-    log('tm version | status | close | start | reset');
+  if (!['start','close','status'].includes(action)) {
+    log('tm 查看设备信息  ·  tm status 查看服务  ·  tm version 查看版本');
+    log('tm start 启动  ·  tm stop 或 tm close 暂停  ·  tm restart 重启');
+    log('tm update 更新本机命令  ·  tm configure 设置模型  ·  tm pair 获取配对码');
+    log('tm logout 解除管理台绑定并清除本机配置');
     log('tm reset 停止服务并清除本机接入配置，保留工作区数据和 Codex 设置。');
     return !action || ['help','--help','-h'].includes(action) ? 0 : 2;
   }
@@ -150,7 +257,6 @@ async function tm(action,control=service,probe=action==='reset'?portBusy:reachab
     }
     return ready ? 0 : 1;
   }
-  if (action==='reset') return reset(control,probe,log,confirm);
   if (action==='start' && !fs.existsSync(config)) throw Error('尚未完成接入，请运行通用命令或新的专属命令。');
   await changeServices(action,control,probe);
   log(action==='close'?'已停止 T3 和隧道，已暂停自启。运行 tm start 恢复。':'已请求启动并恢复自启。运行 tm status 查看连接状态。');
@@ -159,4 +265,4 @@ async function tm(action,control=service,probe=action==='reset'?portBusy:reachab
 
 if (require.main===module) tm(process.argv[2]).then(code=>{process.exitCode=code;})
   .catch(error=>{console.error(error.message);process.exitCode=1;});
-module.exports={tm,service,windowsCommand};
+module.exports={tm,service,windowsCommand,runInstaller};

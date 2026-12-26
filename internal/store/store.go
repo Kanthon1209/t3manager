@@ -19,6 +19,9 @@ var initial string
 //go:embed 002_workspaces.sql
 var workspaces string
 
+//go:embed 003_devices.sql
+var devices string
+
 func Open() (*sql.DB, error) {
 	cfg, err := pgx.ParseConfig("")
 	if err != nil {
@@ -72,6 +75,14 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	}
 	if !applied {
 		if _, err = tx.ExecContext(ctx, workspaces); err != nil {
+			return err
+		}
+	}
+	if err = tx.QueryRowContext(ctx, "SELECT to_regclass('workspace_origins') IS NOT NULL").Scan(&applied); err != nil {
+		return err
+	}
+	if !applied {
+		if _, err = tx.ExecContext(ctx, devices); err != nil {
 			return err
 		}
 	}

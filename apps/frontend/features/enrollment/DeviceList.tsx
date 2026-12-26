@@ -6,11 +6,12 @@ import styles from "./devices.module.css";
 
 const labels = {
   online: "在线", offline: "离线", unavailable: "工作区不可用", unknown: "状态未知",
-  revoked: "已撤销", pending: "待接入", available: "可接入",
+  paused: "已暂停", revoked: "已解绑", pending: "待接入", available: "可接入",
 };
 
 function stateOf(t: Target, stale: boolean): keyof typeof labels {
   if (t.revokedAt) return "revoked";
+  if (t.pausedAt) return "paused";
   if (t.pending) return "pending";
   if (!t.claimed) return "available";
   return stale || !t.connection || t.connection === "unregistered" ? "unknown" : t.connection;
@@ -23,7 +24,9 @@ function timestamp(value: string) {
 }
 
 function activity(t: Target, state: keyof typeof labels) {
-  if (t.revokedAt) return timestamp(t.revokedAt) + " 撤销";
+  if (t.revokedAt) return timestamp(t.revokedAt) + " 解绑";
+  if (t.pausedAt) return timestamp(t.pausedAt) + " 暂停";
+  if (t.transfer) return "等待新电脑接入";
   if (t.inviteUntil) return expiry(t.inviteUntil) + " 前领取";
   if (t.pending) return "等待电脑领取配置";
   if (!t.claimed) return "等待分配";
@@ -33,14 +36,14 @@ function activity(t: Target, state: keyof typeof labels) {
 }
 
 const filters = {
-  active: "全部", online: "在线", attention: "需关注", pending: "待接入", revoked: "已撤销",
+  active: "全部", online: "在线", attention: "需关注", pending: "待接入", paused: "已暂停", revoked: "已解绑",
 };
 type Filter = keyof typeof filters;
 type Props = {
   targets: Target[];
   stale: boolean;
   invites: Invitation[];
-  open: (action: "details" | "command" | "setup", host: string) => void;
+  open: (action: "details" | "command" | "setup", host: string, target?: Target) => void;
 };
 
 export default function DeviceList({targets, stale, invites, open}: Props) {
@@ -51,7 +54,8 @@ export default function DeviceList({targets, stale, invites, open}: Props) {
     active: rows.filter(r => r.state !== "revoked"),
     online: rows.filter(r => r.state === "online"),
     attention: rows.filter(r => ["offline", "unknown", "unavailable"].includes(r.state)),
-    pending: rows.filter(r => r.state === "pending"),
+    pending: rows.filter(r => r.state === "pending" || r.target.transfer),
+    paused: rows.filter(r => r.state === "paused"),
     revoked: rows.filter(r => r.state === "revoked"),
   };
   const term = query.trim().toLowerCase();
@@ -80,7 +84,7 @@ export default function DeviceList({targets, stale, invites, open}: Props) {
         <ul>
           {matches.map(({target: t, state}) => {
             const command = invites.some(i => i.host === t.host && i.expiresAt === t.inviteUntil);
-            return <li className={styles.row} key={t.host}>
+            return <li className={styles.row} key={t.id ?? t.host}>
               <div className={styles.identity}>
                 <span className={styles.monitor}><Icon name="display"/></span>
                 <div><strong>{t.name || t.host.split(".")[0]}</strong><p>{t.host}</p></div>
@@ -88,13 +92,13 @@ export default function DeviceList({targets, stale, invites, open}: Props) {
               <span className={styles.badge} data-state={state}>{labels[state]}</span>
               <span className={styles.activity}>{activity(t, state)}</span>
               <div className={styles.actions}>
-                {state === "online" && <a href={`https://${t.host}/`} target="_blank" rel="noopener noreferrer">
+                {state === "online" && <a href={`https://${t.workspace || t.host}/`} target="_blank" rel="noopener noreferrer">
                   进入工作区<Icon name="external"/>
                 </a>}
-                {command && <button disabled={stale} onClick={() => open("command", t.host)}>查看命令</button>}
+                {command && !t.transfer && <button disabled={stale} onClick={() => open("command", t.host)}>查看命令</button>}
                 {state === "available" && <button onClick={() => open("setup", t.host)}>接入电脑</button>}
                 <button className={styles.more} title="设备详情" aria-label={`查看 ${t.name || t.host} 的详情`}
-                  onClick={() => open("details", t.host)}><Icon name="more"/></button>
+                  onClick={() => open("details", t.host, t)}><Icon name="more"/></button>
               </div>
             </li>;
           })}

@@ -345,3 +345,103 @@ test('tm reset requires confirmation and clears only a stopped, unchanged tunnel
   await assert.rejects(tm('start',assert.fail,stopped,write),/专属命令/);
   assert.doesNotMatch(log.join(''),/credential/);
 });
+
+test('tm distinguishes service controls, binding status and confirmed logout',async()=>{
+  installCLI();
+  const {tm}=require(path.join(root,'tm.cjs'));
+  const host='old.pc.example.org';
+  const token=random();
+  const text=tunnelConfig({host,gateway:host,proxy:'old',token},random());
+  const info={id:2,name:'Desk',host:'desk.pc.example.org',workspace:'ws-demo.pc.example.org',paused:false,version:'1.2.3'};
+  const calls=[],output=[],requests=[];
+  const control=(name,action)=>{calls.push([name,action]);return true;};
+  const log=line=>output.push(line);
+  const stopped=async()=>false;
+  const confirm=async word=>{assert.equal(word,'LOGOUT');return true;};
+  const originalFetch=global.fetch;
+  let status=200;
+  atomic(config,text);
+  try {
+    global.fetch=async(url,options)=>{
+      requests.push({url,options});
+      return status===200 ? Response.json(info) : new Response(null,{status});
+    };
+    assert.equal(await tm('',control,async()=>true,log),0);
+    assert.match(output.join(' '),/Desk.*desk\.pc\.example\.org/);
+    calls.length=0;
+    for (const action of ['stop','restart']) assert.equal(await tm(action,control,stopped,log),0);
+    assert.deepEqual(calls.map(c=>c[1]),['close','close','close','close','start','start']);
+    calls.length=0;
+    await tm('logout',control,stopped,log,async()=>false);
+    await assert.rejects(tm('logout',control,stopped,log,async()=>{atomic(config,text+'\n');return true;}),/配置已更改/);
+    assert.equal(requests.length,1);
+    for (status of [403,503]) {
+      await assert.rejects(tm('logout',control,stopped,log,confirm),/凭据无效|未能确认/);
+      assert.ok(fs.existsSync(config));
+      assert.deepEqual(calls,[]);
+    }
+    status=204;
+    assert.equal(await tm('logout',control,stopped,log,confirm),0);
+    assert.ok(!fs.existsSync(config));
+    assert.deepEqual(calls.map(c=>c[1]),['close','close']);
+    status=410;
+    atomic(config,text);
+    assert.equal(await tm('logout',control,stopped,log,confirm),0);
+    assert.ok(!fs.existsSync(config));
+    for (const [i,{url,options}] of requests.entries()) {
+      const action=i?'logout':'status';
+      assert.equal(url,origin+'/api/enrollment/device');
+      assert.equal(options.redirect,'error');
+      assert.equal(options.headers.Origin,origin);
+      assert.deepEqual(JSON.parse(options.body),{host,action,
+        proof:crypto.createHmac('sha256',token).update('tm/v1/'+action+'/'+host).digest('hex')});
+    }
+    assert.ok(!JSON.stringify([output,requests]).includes(token));
+    assert.ok(!output.join('').includes(JSON.parse(requests[0].options.body).proof));
+    await assert.rejects(deviceInfo(text,origin,'status',async()=>Response.json({...info,workspace:'desk.other.example.org'})),/不完整/);
+    await assert.rejects(deviceInfo(text.replace(host,'relay.example.org'),origin,'logout'),/固定入口/);
+    const fallback=curlDevice(origin+'/api/enrollment/device',origin,'private',(file,args,opts)=>{
+      assert.equal(opts.input,'private');
+      assert.ok(!args.join('').includes('private'));
+      return {status:0,stdout:'\n410'};
+    });
+    assert.equal(fallback.status,410);
+    assert.equal((await chooseCodex(original,assert.fail,mock,true)).dir,original);
+  } finally {global.fetch=originalFetch;}
+});
+
+test('tm updates only from its management origin and never passes invitations',async()=>{
+  installCLI();
+  const {tm,runInstaller}=require(path.join(root,'tm.cjs'));
+  await assert.rejects(tm('pair'),/交互式/);
+  await assert.rejects(tm('update'),/交互式/);
+  const descriptors=[process.stdin,process.stdout].map(stream=>Object.getOwnPropertyDescriptor(stream,'isTTY'));
+  const body='#!/bin/sh\n# '+origin;
+  let file;
+  try {
+    for (const stream of [process.stdin,process.stdout]) Object.defineProperty(stream,'isTTY',{configurable:true,value:true});
+    process.env.T3_INVITE='test-only';
+    for (const action of ['update','configure']) {
+      await runInstaller(action,async(url,opts)=>{
+        assert.equal(url,origin+'/install.sh');
+        assert.equal(opts.redirect,'error');
+        return new Response(body);
+      },(bin,args,{env})=>{
+        assert.equal(bin,'/bin/sh');
+        assert.equal(env.T3_INVITE,undefined);
+        assert.equal(env['T3_MANAGER_'+action.toUpperCase()],'1');
+        file=args[0];
+        assert.equal(fs.readFileSync(file,'utf8'),body);
+        return {status:0};
+      });
+      assert.equal(fs.existsSync(file),false);
+    }
+    await assert.rejects(runInstaller('update',async()=>new Response('#!/bin/sh\n# different'),assert.fail),/不匹配/);
+  } finally {
+    delete process.env.T3_INVITE;
+    [process.stdin,process.stdout].forEach((stream,i)=>{
+      if (descriptors[i]) Object.defineProperty(stream,'isTTY',descriptors[i]);
+      else delete stream.isTTY;
+    });
+  }
+});

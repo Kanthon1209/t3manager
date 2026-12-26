@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-//go:embed windows.ps1 win.ps1 install.sh install.ps1 provider.cjs cli-install.cjs tm.cjs setup.cjs windows-runner.cjs assets.json
+//go:embed windows.ps1 win.ps1 install.sh install.ps1 provider.cjs cli-install.cjs client.cjs tm.cjs setup.cjs windows-runner.cjs assets.json
 var files embed.FS
 
 func render(origin, name, version string) string {
@@ -43,10 +43,10 @@ func render(origin, name, version string) string {
 		).Replace(launcher)
 	}
 	quoted, _ := json.Marshal(origin)
-	source := "const origin = " + string(quoted) + ";\nconst assets = " + read("assets.json") + ";\n" + read("provider.cjs") + "\n" + read("setup.cjs")
+	source := "const origin = " + string(quoted) + ";\nconst assets = " + read("assets.json") + ";\n" + read("client.cjs") + "\n" + read("provider.cjs") + "\n" + read("setup.cjs")
 	runner, _ := json.Marshal(read("windows-runner.cjs"))
 	release, _ := json.Marshal(version)
-	cli, _ := json.Marshal("const tmVersion = " + string(release) + ";\n" + read("tm.cjs"))
+	cli, _ := json.Marshal("const tmVersion = " + string(release) + ";\nconst tmOrigin = " + string(quoted) + ";\n" + read("client.cjs") + "\n" + read("tm.cjs"))
 	source = "const windowsRunner = " + string(runner) + ";\nconst tmSource = " + string(cli) + ";\n" + read("cli-install.cjs") + "\n" + source
 	// Windows PowerShell may decode native curl output with a legacy code page.
 	if name == "install.ps1" {

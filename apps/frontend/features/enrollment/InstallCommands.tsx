@@ -82,13 +82,13 @@ export default function InstallCommands({invitation, disabled}: Props) {
     </button>}
     {error && <p role="alert">{error}</p>}
     <ol className={styles.steps}>
-      <li>在目标电脑的{windows ? " PowerShell " : "终端"}运行命令，填写模型服务商或保留原设置。</li>
+      <li>在目标电脑的{windows ? " PowerShell " : "终端"}运行命令，首次配置模型服务商，已接入的电脑会保留设置。</li>
       <li>{invitation ? "电脑会自动接入，无需回到管理台确认。" :
         "新电脑请打开终端里的链接，核对编号并确认接入。已登记的电脑可直接重连。"}</li>
-      <li>连接后，5 分钟内使用终端里的 T3 链接或配对码打开工作区。</li>
+      <li>新电脑连接后，请在 5 分钟内使用终端里的 T3 链接或配对码打开工作区。</li>
     </ol>
-    <p>在新终端运行 tm status 查看连接，tm close 暂停，tm start 恢复，tm version 查看版本。</p>
-    {invitation && <p>已有接入配置的电脑要换到此地址，请先运行 tm reset。它会断开连接并清除本机接入配置，保留工作区数据。旧入口需在管理台单独撤销。</p>}
+    <p>在终端运行 tm 查看设备，tm pair 获取配对码，tm help 查看全部命令。</p>
+    {invitation && <p>请在未绑定的电脑上运行。已绑定电脑可在设备详情直接改址，或用 tm logout 解除原绑定。</p>}
     <details className={styles.help}>
       <summary>系统要求与安装脚本</summary>
       <p>{windows ? "支持 64 位 Windows 10 / 11。" : "支持 Apple 芯片 Mac 和使用 systemd 的 Linux x64 / ARM64。"}

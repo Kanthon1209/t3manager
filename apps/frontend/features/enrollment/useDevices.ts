@@ -2,10 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Invitation } from "./InstallCommands";
 
 export type Target = {
+  id?: number;
+  revision?: number;
+  workspace?: string;
+  pausedAt?: string;
+  transfer?: boolean;
   host: string;
   name?: string;
   revokedAt?: string;
   pending: boolean;
+  pendingUntil?: string;
   inviteUntil?: string;
   claimed: boolean;
   connection: "unregistered" | "online" | "offline" | "unavailable" | "unknown";
@@ -23,7 +29,7 @@ export function useDevices(onExpired: () => void) {
   const [notice, setNotice] = useState("");
   const last = useRef<Target[]>([]);
   const request = useRef<AbortController | null>(null);
-  const pending = targets.some(t => t.pending);
+  const pending = targets.some(t => t.pending || t.transfer);
 
   const load = useCallback(async () => {
     request.current?.abort();
@@ -38,14 +44,14 @@ export function useDevices(onExpired: () => void) {
       if (!res.ok) throw Error();
       const list: Target[] = await res.json();
       if (request.current !== controller) return;
-      const waiting = new Set(last.current.filter(t => t.pending).map(t => t.host));
-      const joined = list.filter(t => waiting.has(t.host) && t.claimed && !t.revokedAt);
+      const waiting = new Set(last.current.filter(t => t.pending || t.transfer).map(t => t.host));
+      const joined = list.filter(t => waiting.has(t.host) && t.claimed && !t.revokedAt && !t.transfer && !last.current.some(old => old.id === t.id && old.transfer));
       if (joined.length) setNotice(joined.map(t => t.name || t.host).join("、") + " 已接入，请在电脑终端完成 T3 配对。");
       last.current = list;
       setTargets(list);
       setZone(res.headers.get("X-Workspace-Zone") || "");
       setInvites(items => items.filter(item => list.some(t =>
-        t.pending && t.host === item.host && t.inviteUntil === item.expiresAt)));
+        (t.pending || t.transfer) && t.host === item.host && t.inviteUntil === item.expiresAt)));
       setUpdated(new Date());
       setStale(false);
     } catch {

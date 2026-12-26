@@ -28,7 +28,7 @@ type relay struct {
 }
 
 type worker struct {
-	id      string
+	route
 	ip      string
 	cmd     *exec.Cmd
 	done    chan struct{}
@@ -52,25 +52,34 @@ func Serve(zone *Zone) error {
 	return srv.ListenAndServe()
 }
 
-func (g *relay) permission(ctx context.Context, host string) string {
+type route struct {
+	id, epoch, tunnel, workspace string
+}
+
+func (g *relay) permission(ctx context.Context, host string, tunnel bool) route {
 	if g.zone.Prefix(host) == "" {
-		return ""
+		return route{}
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", permissionURL+host, nil)
+	mode := "web"
+	if tunnel {
+		mode = "tunnel"
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", permissionURL+host+"&mode="+mode, nil)
 	if err != nil {
-		return ""
+		return route{}
 	}
 	res, err := g.client.Do(req)
 	if err != nil {
-		return ""
+		return route{}
 	}
 	defer res.Body.Close()
-	id := res.Header.Get("X-Device-ID")
-	n, err := strconv.ParseUint(id, 10, 24)
-	if res.StatusCode != 204 || err != nil || n == 0 {
-		return ""
+	h := res.Header
+	v := route{h.Get("X-Device-ID"), h.Get("X-Route-Epoch"), h.Get("X-Tunnel-Host"), h.Get("X-Workspace-Host")}
+	n, err := strconv.ParseUint(v.id, 10, 24)
+	if res.StatusCode != 204 || err != nil || n == 0 || v.epoch == "" || g.zone.Prefix(v.tunnel) == "" || g.zone.Prefix(v.workspace) == "" || (tunnel && v.tunnel != host) {
+		return route{}
 	}
-	return id
+	return v
 }
 
 // A closed or unreachable control plane also expires existing WebSockets.
@@ -80,7 +89,7 @@ func (g *relay) watch() {
 		g.mu.Lock()
 		for host, w := range g.workers {
 			go func() {
-				if g.permission(context.Background(), host) != w.id {
+				if g.permission(context.Background(), host, true) != w.route {
 					g.stop(host, w)
 				}
 			}()
@@ -103,7 +112,8 @@ func (g *relay) stop(host string, w *worker) {
 
 // The only possible upstream for an ID is its own private loopback address.
 // An old HTTP keep-alive connection can never be reused for another device.
-func (g *relay) acquire(host, id string, tunnel bool) (*worker, error) {
+func (g *relay) acquire(v route, tunnel bool) (*worker, error) {
+	host, id := v.tunnel, v.id
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	w := g.workers[host]
@@ -117,13 +127,13 @@ func (g *relay) acquire(host, id string, tunnel bool) (*worker, error) {
 	}
 	if w == nil && tunnel && len(g.workers) < maxWorkers {
 		n, _ := strconv.Atoi(id)
-		w = &worker{id: id, ip: fmt.Sprintf("127.%d.%d.%d", n>>16, n>>8&255, n&255), done: make(chan struct{})}
+		w = &worker{route: v, ip: fmt.Sprintf("127.%d.%d.%d", n>>16, n>>8&255, n&255), done: make(chan struct{})}
 		if err := w.start(g.zone.Token(host, id), host); err != nil {
 			return nil, err
 		}
 		g.workers[host] = w
 	}
-	if w != nil && w.id != id {
+	if w != nil && w.route != v {
 		return nil, fmt.Errorf("binding changed")
 	}
 	if tunnel {
@@ -163,12 +173,25 @@ func (g *relay) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		out.WriteHeader(403)
 		return
 	}
-	id := g.permission(r.Context(), host)
-	if id == "" {
+	v := g.permission(r.Context(), host, tunnel)
+	if v.id == "" {
 		out.WriteHeader(403)
 		return
 	}
-	w, err := g.acquire(host, id, tunnel)
+	if !tunnel && host != v.workspace {
+		// Recycled addresses never proxy credentials, API traffic or WebSockets.
+		// An explicit fragment prevents inheritance of an old pairing token.
+		if r.Method != "GET" || r.URL.Path != "/" || r.Header.Get("Upgrade") != "" {
+			out.WriteHeader(403)
+			return
+		}
+		out.Header().Set("Cache-Control", "no-store")
+		out.Header().Set("Referrer-Policy", "no-referrer")
+		out.Header().Set("Location", "https://"+v.workspace+"/#")
+		out.WriteHeader(http.StatusFound)
+		return
+	}
+	w, err := g.acquire(v, tunnel)
 	if err != nil {
 		out.WriteHeader(503)
 		return
@@ -182,7 +205,7 @@ func (g *relay) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	if tunnel {
 		defer g.release(host, w)
 		port = "7000"
-		if !w.ready() || g.permission(r.Context(), host) != id {
+		if !w.ready() || g.permission(r.Context(), host, true) != v {
 			out.WriteHeader(503)
 			return
 		}
@@ -190,7 +213,13 @@ func (g *relay) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	proxy := httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
 		pr.Out.URL.Scheme = "http"
 		pr.Out.URL.Host = net.JoinHostPort(w.ip, port)
-		pr.Out.Host = host
+		pr.Out.Host = v.tunnel
+		if !tunnel {
+			pr.Out.Header.Set("X-Forwarded-Host", host)
+			if len(origins) > 0 {
+				pr.Out.Header.Set("Origin", "https://"+v.tunnel)
+			}
+		}
 		pr.Out.Header.Set("X-Forwarded-Proto", "https")
 		if tunnel {
 			pr.Out.Header.Del("Cookie")
@@ -271,6 +300,6 @@ func (g *relay) proxyPolicy(out http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(http.MaxBytesReader(out, r.Body, 8192))
 	decoder.DisallowUnknownFields()
 	c := &body.Content
-	allowed := prefix != "" && r.Method == "POST" && decoder.Decode(&body) == nil && body.Op == "NewProxy" && c.Name == prefix && c.Kind == "http" && len(c.Domains) == 1 && c.Domains[0] == host && g.permission(r.Context(), host) != ""
+	allowed := prefix != "" && r.Method == "POST" && decoder.Decode(&body) == nil && body.Op == "NewProxy" && c.Name == prefix && c.Kind == "http" && len(c.Domains) == 1 && c.Domains[0] == host && g.permission(r.Context(), host, true).id != ""
 	_ = json.NewEncoder(out).Encode(map[string]any{"reject": !allowed, "reject_reason": "route denied", "unchange": true})
 }

@@ -61,7 +61,7 @@ def register(label):
     return profile
 
 
-def invited_device(label):
+def invited_device(label, recycled=False):
     host = label + "." + zone
     form = {"host": host, "name": label}
     path = "enrollment/invite"
@@ -71,7 +71,7 @@ def invited_device(label):
     first = api("POST", path, form, 200)
     assert first["host"] == host
     items = api("GET", "enrollment", None, 200)
-    row = next(t for t in items if t["host"] == host)
+    row = next(t for t in items if t["host"] == host and t["pending"])
     assert row["inviteUntil"] == first["expiresAt"] and row["pending"] and not row["claimed"]
     assert first["invite"] not in json.dumps(items)
     api("POST", path, form, 409)
@@ -84,7 +84,7 @@ def invited_device(label):
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda _: api("POST","enrollment/redeem",proof,(200,410),False),range(4)))
     profiles = [value for value in results if value]
-    assert len(profiles) == 1 and profiles[0]["host"] == host
+    assert len(profiles) == 1 and (profiles[0]["host"] != host) == recycled
     api("POST", "enrollment/redeem", proof, 410, False)
     api("POST", path, form, 409)
     print("Invitation isolation, cancellation and single redemption verified", flush=True)
@@ -177,6 +177,30 @@ def rejected():
     return any(p.get("status") == "start error" for p in body.get("http") or [])
 
 
+def manage(host, action, **fields):
+    items = api("GET", "enrollment", None, 200)
+    row = next(t for t in items if t["host"] == host and not t.get("revokedAt"))
+    data = dict(host=host, id=row["id"], revision=row["revision"], action=action, **fields)
+    return api("POST", "enrollment/manage", data, 200 if action == "transfer" else 204)
+
+
+def check_reused(host, profile):
+    workspace = profile["host"]
+    assert workspace != host and workspace.startswith("ws-")
+    connect(profile)
+    wait_for(lambda: get(workspace) == (200, profile["proxy"].encode()), "new isolated workspace")
+    for path, status in [("/", 302), ("/api/auth/session", 403), ("/pair", 403)]:
+        conn = http.client.HTTPSConnection(host)
+        conn.sock = tls(host)
+        conn.request("GET", path, headers={"Cookie": "old=fixture"})
+        resp = conn.getresponse()
+        assert resp.status == status
+        if status == 302:
+            assert resp.getheader("Location") == "https://" + workspace + "/#"
+        assert not resp.read()
+        conn.close()
+
+
 def run():
     api("POST", "session", {"username":"admin", "password":Path("admin").read_text().strip()}, 204)
     a, b = register("office"), invited_device("studio")
@@ -228,8 +252,23 @@ def run():
             assert not stream.recv(1)
     assert get(ah)[0] == 403 and get(bh) == (200,b"studio")
     assert api("GET","enrollment",None,200)[0]["revokedAt"]
-    api("POST","enrollment",{"host":ah,"name":"again","code":secrets.token_hex(16)},409)
-    print("Revoked live WebSocket, cached certificate denied, second device unaffected")
+    print("Revoked live WebSocket, cached certificate denied, second device unaffected", flush=True)
+    check_reused(ah, invited_device("office", recycled=True))
+    manage(bh, "pause")
+    assert get(bh)[0] == 403
+    manage(bh, "resume")
+    wait_for(lambda: get(bh) == (200, b"studio"), "resume")
+    fresh = "renamed." + zone
+    manage(bh, "edit", name="New name", address=fresh)
+    assert get(bh)[0] == 403
+    wait_for(lambda: get(fresh, "https://" + fresh) == (200, b"studio"), "edit")
+    invitation = manage(fresh, "transfer")
+    assert get(fresh) == (200, b"studio")
+    replacement = api("POST", "enrollment/redeem", {"invite": invitation["invite"]}, 200, False)
+    assert replacement["token"] != b["token"]
+    assert get(bh)[0] == 403
+    check_reused(fresh, replacement)
+    print("Pause, resume, rename, transfer and safe address reuse verified", flush=True)
 
 
 try:
