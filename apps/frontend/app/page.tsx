@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import Network from "./Network";
+import overview from "./overview.module.css";
 import styles from "./login.module.css";
 import metadata from "../package.json";
 
@@ -10,11 +10,15 @@ const paths = {
   eye: "M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   hidden: "M3 3l18 18M9 5.5 12 5c7 0 10 7 10 7a17 17 0 0 1-3 4M5 8a19 19 0 0 0-3 4s3 7 10 7l4-.7",
   display: "M2 4h20v13H2zM8 21h8m-4-4v4",
-  shield: "m12 2 8 3v6q0 7-8 11-8-4-8-11V5zm-4 9 3 3 5-5",
+  refresh: "M20 4v6h-6M4 20v-6h6M4.5 9a8 8 0 0 1 14-2L20 10M4 14l1.5 3a8 8 0 0 0 14-2",
 };
 function Icon({name}:{name:keyof typeof paths}) {
   return <svg viewBox="0 0 24 24" fill="none" width="19" height="19" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg>;
 }
+function Brand() {
+  return <div className="brand"><img src="/icon.svg" width="38" height="38" alt=""/>T3 Manager</div>;
+}
+
 export default function Home() {
   const [session,setSession] = useState<Session|null>(null);
   const [busy,setBusy] = useState(true);
@@ -61,7 +65,7 @@ export default function Home() {
   if (!session) {
     return <main className={styles.login}>
       <div className={styles.content}>
-        <div className="brand"><img src="/icon.svg" width="38" height="38" alt=""/>T3 Manager</div>
+        <Brand/>
         <h1>登录</h1>
         <p>使用管理员账号登录</p>
         <form onSubmit={login} method="post">
@@ -80,31 +84,52 @@ export default function Home() {
             </button>
           </div>
           <div role="alert">{message}</div>
-          <button type="submit" disabled={busy}>{busy ? "请稍候…" : "登录"}</button>
+          <button type="submit" className="primary" disabled={busy}>{busy ? "请稍候…" : "登录"}</button>
         </form>
         <footer><span>简体中文</span><span>T3 Manager v{metadata.version}</span></footer>
       </div>
     </main>;
   }
-  return <div className="shell">
-    <header><div className="brand"><img src="/icon.svg" width="37" height="37" alt=""/>T3 Manager</div>
-      <button className="secondary" onClick={logout} disabled={busy}>退出登录</button>
+  async function refreshOverview() {
+    setBusy(true);
+    setMessage("");
+    try {
+      if (!await refresh()) setMessage("登录已过期，请重新登录");
+    } catch {
+      setMessage("刷新失败，请稍后重试");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const expiry = new Date(session.expiresAt);
+  return <div className={overview.shell}>
+    <header className={overview.header}>
+      <Brand/>
+      <button className={overview.logout} onClick={logout} disabled={busy}>退出登录</button>
     </header>
     <main>
-      <section className="hero">
-        <div className="eyebrow"><i/> WORKSPACE CONSOLE</div>
-        <h1>设备与工作区<span>管理中心</span></h1>
-        <Network/>
+      <div className={overview.toolbar}>
+        <h1>设备总览</h1>
+        <button className="primary" disabled={busy} onClick={refreshOverview}>
+          <Icon name="refresh"/>刷新状态
+        </button>
+      </div>
+      <section className={overview.summary} aria-labelledby="device-count" aria-live="polite">
+        <Icon name="display"/>
+        <h2 id="device-count">
+          {session.devices ? `已登记 ${session.devices} 台设备` : "暂无设备"}
+        </h2>
+        <p>{session.devices ? "设备数量已同步" : "设备接入后会显示在这里"}</p>
       </section>
-      <section className="panel">
-        <div className="online"><i/> 已登录 · {session.username}</div>
-        <h2>设备总览</h2>
-        <div className="empty"><Icon name="display"/><strong>{session.devices ? `已登记 ${session.devices} 台设备` : "暂无设备"}</strong><p>{session.devices ? "设备数量已同步" : "设备接入后将在这里显示"}</p></div>
-        <p className="expiry">登录有效至 {new Date(session.expiresAt).toLocaleString("zh-CN",{hour12:false})}</p>
-        <button className="primary" disabled={busy} onClick={()=>{setBusy(true);refresh().catch(()=>setMessage("刷新失败，请稍后重试")).finally(()=>setBusy(false));}}>刷新状态</button>
-        <div role="alert">{message}</div>
-      </section>
+      <div role="alert">{message}</div>
+      <div className={overview.account}>
+        <span>当前账号 <strong>{session.username}</strong></span>
+        <span>登录有效至 <time dateTime={session.expiresAt}>
+          {expiry.toLocaleString("zh-CN", {hour12: false})}
+        </time></span>
+      </div>
     </main>
-    <footer><span>T3 Manager <b>v{session.version}</b></span><span><Icon name="shield"/> 仅限授权人员访问</span></footer>
+    <footer><span>简体中文</span><span>T3 Manager v{session.version}</span></footer>
   </div>;
 }

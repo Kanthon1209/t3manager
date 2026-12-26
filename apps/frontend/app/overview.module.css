@@ -1,0 +1,78 @@
+.shell {
+  width: min(760px, 100% - 48px);
+  margin: auto;
+  padding: clamp(28px, 6vh, 64px) 0 32px;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+}
+
+.header, .toolbar, .account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.header button, .toolbar button {
+  min-height: 42px;
+  font-size: 14px;
+  padding: 0 16px;
+}
+
+.logout {
+  border: 1px solid var(--line);
+  background: white;
+}
+
+.logout:enabled:hover { background: #f2f2f4; }
+
+.shell main {
+  flex: 1;
+  margin: clamp(44px, 10vh, 100px) 0 48px;
+}
+
+.summary {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  padding: clamp(56px, 10vh, 112px) 0;
+  border-block: 1px solid var(--line);
+  margin-top: 26px;
+}
+
+.summary svg {
+  width: 56px;
+  height: 56px;
+  background: #f0f0f2;
+  border-radius: 50%;
+  padding: 14px;
+  stroke-width: 1.5;
+}
+
+.summary h2 {
+  margin: 16px 0 5px;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.shell [role="alert"]:not(:empty) { margin-top: 14px; }
+
+.account {
+  margin-top: 20px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.account strong { color: var(--ink); font-weight: 600; }
+.account time { font-variant-numeric: tabular-nums; }
+
+@media (max-width: 520px) {
+  .shell { width: calc(100% - 40px); padding: 24px 0; }
+  .shell main { margin-top: 48px; }
+  .toolbar h1 { font-size: 25px; }
+  .header button, .toolbar button { min-height: 44px; padding: 0 12px; }
+  .account { flex-direction: column; align-items: start; gap: 6px; }
+}

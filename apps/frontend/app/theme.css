@@ -1,47 +1,71 @@
-*{box-sizing:border-box}
-:root{color-scheme:dark;--fg:#f1f6fa;--muted:#9caebe;--mint:#80eed9}
-body{margin:0;color:var(--fg);font:15px/1.55 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;background:radial-gradient(ellipse at 24% 55%,#0b2932 0,transparent 50%),linear-gradient(112deg,#08151e,#0a111d 70%);min-height:100svh}
-.shell{width:min(1180px,87%);min-height:100svh;margin:auto;display:flex;flex-direction:column}
-header,footer,.brand,footer span,button,.online,.eyebrow{display:flex;align-items:center}
-header,footer{justify-content:space-between}
-header{padding:36px 0}
-.brand{font-size:21px;font-weight:680;letter-spacing:-.7px;gap:13px}
-footer,.expiry{font-size:13px;color:var(--muted)}
-.shell main{display:grid;grid-template-columns:1.15fr 1fr;align-items:center;gap:7%;flex:1;padding:40px 3%}
-.eyebrow,.online{color:var(--mint);gap:11px;font-size:12px;font-weight:600;letter-spacing:2.1px}
-.eyebrow i{height:2px;width:28px;background:currentColor}
-h1{font-size:clamp(36px,4.1vw,62px);font-weight:650;letter-spacing:-.04em;line-height:1.24;margin:22px 0 0}
-h1 span{display:block;color:var(--mint)}
-.network{display:block;width:110%;margin:0 0 -6% -9%}
-.panel{width:100%;max-width:444px;justify-self:end;padding:clamp(32px,3.6vw,50px);border:1px solid #293a47;border-radius:24px;background:linear-gradient(140deg,#152631ef,#101a28 62%);box-shadow:0 24px 80px #01091144}
-h2{font-weight:640;font-size:28px;line-height:1.35;margin:0 0 9px;letter-spacing:-.02em}
-p{margin:0;color:var(--muted);font-size:14px}
-input,button{font:inherit;color:inherit;background:none;border:0}
-button{cursor:pointer;justify-content:center;gap:9px;border-radius:10px}
-button:focus-visible{outline:2px solid var(--mint);outline-offset:4px}
-[role=alert]{color:#ffb7a5;min-height:34px;padding:6px 0;font-size:13px}
-.primary{font-weight:650;color:#062321;background:var(--mint);width:100%;min-height:50px;gap:12px}
-.primary:hover{background:#a3f7e7}
-button:disabled{opacity:.65;cursor:wait}
-.secondary{color:var(--mint);border:1px solid #375253;padding:8px 14px}
-footer{border-top:1px solid #98bed21f;padding:22px 0 28px}
-footer span{gap:8px}
-footer svg{width:16px}
-footer b{font-weight:400;font-variant-numeric:tabular-nums}
-.online{letter-spacing:.5px;margin-bottom:14px}
-.online i{width:7px;height:7px;border-radius:50%;background:currentColor}
-.empty{display:grid;justify-items:center;gap:6px;border-block:1px solid #2b3d49;margin:22px 0;padding:32px 0}
-.empty svg{color:var(--mint);width:34px;height:34px;margin-bottom:12px}
-.expiry{margin-bottom:16px}
-@media(max-width:780px){
-.shell{width:min(90%,470px)}
-header{padding:24px 0}
-.brand{font-size:19px;gap:10px}
-.brand img{width:32px;height:32px}
-.shell main{display:flex;justify-content:center;padding:26px 0}
-.hero{display:none}
-.panel{max-width:none;padding:32px 25px}
-footer{font-size:12px;padding:20px 0}
-footer span{gap:5px}
+* { box-sizing: border-box; }
+
+:root {
+  color-scheme: light;
+  --ink: #171717;
+  --muted: #545459;
+  --paper: #fcfcfd;
+  --line: #e3e3e6;
 }
-@media(max-width:375px){footer{font-size:11px}}
+
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--paper);
+  font: 15px/1.55 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.brand, footer, button {
+  display: flex;
+  align-items: center;
+}
+
+.brand {
+  gap: 13px;
+  font-size: 21px;
+  font-weight: 680;
+  letter-spacing: -.7px;
+}
+
+.brand img { filter: grayscale(1) invert(1) contrast(1.6); }
+
+h1 {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 650;
+  letter-spacing: -.04em;
+  line-height: 1.24;
+}
+
+p { margin: 0; color: var(--muted); font-size: 14px; }
+input, button { font: inherit; color: inherit; background: none; border: 0; }
+
+button {
+  cursor: pointer;
+  justify-content: center;
+  gap: 9px;
+  border-radius: 9px;
+}
+
+button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+button:disabled { opacity: .65; cursor: wait; }
+
+.primary {
+  color: white;
+  background: var(--ink);
+  font-weight: 600;
+}
+
+.primary:enabled:hover { background: #333; }
+[role="alert"] { color: #b42318; font-size: 13px; }
+
+footer {
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (max-width: 780px) {
+  .brand { font-size: 19px; gap: 10px; }
+  .brand img { width: 32px; height: 32px; }
+}
