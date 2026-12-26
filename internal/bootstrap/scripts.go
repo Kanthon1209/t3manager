@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-//go:embed win.ps1 install.sh install.ps1 provider.cjs setup.cjs assets.json
+//go:embed windows.ps1 win.ps1 install.sh install.ps1 provider.cjs setup.cjs assets.json
 var files embed.FS
 
 func render(origin, name string) string {
@@ -21,9 +21,17 @@ func render(origin, name string) string {
 		}
 		return string(data)
 	}
+	template := read(name)
+	if name == "win.ps1" || name == "install.ps1" {
+		guard := ""
+		if name == "install.ps1" {
+			guard = "if (!$PSCommandPath -and $LASTEXITCODE) { throw 'Installer download failed.' }"
+		}
+		template = strings.NewReplacer("/*GUARD*/", guard, "/*ACTION*/", strings.TrimRight(template, "\r\n")).Replace(read("windows.ps1"))
+	}
 	if name == "win.ps1" {
 		// Native curl pipes each line separately to Invoke-Expression.
-		lines := strings.Split(strings.TrimSpace(read(name)), "\n")
+		lines := strings.Split(strings.TrimSpace(template), "\n")
 		for i := range lines {
 			lines[i] = strings.TrimSpace(lines[i])
 		}
@@ -48,7 +56,7 @@ func render(origin, name string) string {
 		}
 		source = ascii.String()
 	}
-	return strings.Replace(read(name), "/*SETUP*/", source, 1)
+	return strings.Replace(template, "/*SETUP*/", source, 1)
 }
 
 func Installer(origin, name string) http.HandlerFunc {

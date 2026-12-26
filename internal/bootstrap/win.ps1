@@ -1,22 +1,11 @@
-& {
-    $ErrorActionPreference = 'Stop';
-    $PSNativeCommandUseErrorActionPreference = $false;
-    $file = [IO.Path]::GetTempFileName();
-    try {
+        $file = Join-Path $stage 'install.ps1';
         foreach ($attempt in 1..3) {
-            curl.exe -qfsS --http1.1 --max-time 45 -o $file 'INSTALL_URL';
-            if ($LASTEXITCODE -eq 0) {
-                $bytes = [IO.File]::ReadAllBytes($file);
-                $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-', '');
-                if ($hash -eq 'INSTALL_SHA256') {
-                    & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($bytes)));
-                    return
-                }
-            };
-            if ($attempt -lt 3) { Start-Sleep -Seconds $attempt }
+            & $runtime -e "fetch(process.argv[1],{signal:AbortSignal.timeout(45000),redirect:'error'}).then(async r=>{if(r.status!==200)throw Error(r.status);require('fs').writeFileSync(process.argv[2],Buffer.from(await r.arrayBuffer()))}).catch(e=>{console.error(e.cause?.code||e.message);process.exitCode=1})" 'INSTALL_URL' $file;
+            if ($LASTEXITCODE -eq 0) { break };
+            if ($attempt -eq 3) { throw 'Cannot reach T3 Manager with Node.js.' };
+            Start-Sleep -Seconds $attempt
         };
-        throw 'Installer download or verification failed. Run the command again.'
-    } finally {
-        Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
-    }
-}
+        $bytes = [IO.File]::ReadAllBytes($file);
+        $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-', '');
+        if ($hash -ne 'INSTALL_SHA256') { throw 'Installer changed. Copy a new command from T3 Manager.' };
+        & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString($bytes)))

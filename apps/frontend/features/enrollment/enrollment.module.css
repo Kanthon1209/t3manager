@@ -49,6 +49,8 @@
 .systems button { border-radius: 0; padding: 0 2px; border-bottom: 2px solid transparent; color: var(--muted); }
 .systems button[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); }
 .tabs button:hover, .systems button:hover { color: var(--ink); }
+.preview summary { cursor: pointer; font-size: 14px; color: var(--muted); }
+.preview code { display: block; margin-top: 10px; max-height: 150px; overflow: auto; }
 .command {
   font: 13px/1.75 ui-monospace, SFMono-Regular, Consolas, monospace;
   padding: 15px 16px;

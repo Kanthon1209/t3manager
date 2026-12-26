@@ -47,7 +47,26 @@ function versionMatches(file, flag, expected) {
   return result.status === 0 && result.stdout.trim() === expected;
 }
 
-function install(name, relative, expected, flag = '--version') {
+async function downloadTool(url, archive, request=fetch) {
+  // GitHub release assets redirect to a signed URL. Keep every hop on HTTPS.
+  const signal = AbortSignal.timeout(300000);
+  for (let hop=0; hop<6; hop++) {
+    if (new URL(url).protocol !== 'https:') throw Error('Expected HTTPS');
+    const response = await request(url, {redirect:'manual',signal});
+    if (response.status === 200 && response.body) {
+      const { pipeline } = require('node:stream/promises');
+      await pipeline(response.body, fs.createWriteStream(archive), {signal});
+      return;
+    }
+    await response.body?.cancel();
+    const location = response.headers.get('location');
+    if (![301,302,303,307,308].includes(response.status) || !location) break;
+    url = new URL(location,url).href;
+  }
+  throw Error('Tool download failed');
+}
+
+async function install(name, relative, expected, flag = '--version') {
   const [url, digest] = bundle[name];
   const prefix = name + '-' + digest.slice(0,12);
   const binary = relative + exe;
@@ -64,7 +83,16 @@ function install(name, relative, expected, flag = '--version') {
   }
   console.log('Installing ' + name + '...');
   const archive = path.join(stage, path.basename(url));
-  run('curl' + exe, ['-q','-fSL','--proto','=https','--proto-redir','=https','--retry','2',url,'-o',archive],
+  let downloaded = false;
+  if (win) {
+    try {
+      await downloadTool(url,archive);
+      downloaded = true;
+    } catch {
+      console.log('Retrying with system curl...');
+    }
+  }
+  if (!downloaded) run('curl' + exe, ['-q','-fSL','--proto','=https','--proto-redir','=https','--retry','2',url,'-o',archive],
       { stdio: 'inherit' });
   if (sha(fs.readFileSync(archive)) !== digest) throw Error(name + ' checksum mismatch');
   const dir = path.join(stage, name);
@@ -81,11 +109,11 @@ function install(name, relative, expected, flag = '--version') {
   return path.join(folder,binary);
 }
 
-function prepareTools() {
+async function prepareTools() {
   if (!bundle) throw Error('Unsupported system or CPU.');
-  tools.codex = install('codex','bin/codex','codex-cli 0.180.0');
-  tools.t3 = install('t3','t3','t3 v0.1.18');
-  tools.frpc = install('frp','frpc','0.72.1','-v');
+  tools.codex = await install('codex','bin/codex','codex-cli 0.180.0');
+  tools.t3 = await install('t3','t3','t3 v0.1.18');
+  tools.frpc = await install('frp','frpc','0.72.1','-v');
   console.log('Codex 0.180.0, T3 0.1.18, frpc 0.72.1 ready.');
 }
 
@@ -192,7 +220,7 @@ function redemptionBody(proof) {
   throw Error('专属命令不完整，请重新复制。');
 }
 
-// Use the same HTTPS client as the installer on Windows. Never put the nonce
+// Keep curl as a fallback for networks where Node cannot connect. Never put the nonce
 // on the command line or log the response, which can contain a gateway token.
 function curlRedeem(proof,timeout,execute=spawnSync) {
   const result=execute('curl'+exe,[
@@ -231,7 +259,7 @@ async function nodeRedeem(proof,timeout) {
   }
 }
 
-async function waitForProfile(proof,clients=win ? [curlRedeem,nodeRedeem] : [nodeRedeem,curlRedeem],
+async function waitForProfile(proof,clients=[nodeRedeem,curlRedeem],
                               pause=sleep,now=Date.now) {
   const invited=proof.length===26;
   const deadline=now()+600000;
@@ -369,7 +397,7 @@ async function main() {
     }
   }
   if (!fs.existsSync(config) && !await available(3774)) throw Error('Local status port 3774 is busy.');
-  prepareTools();
+  await prepareTools();
   const selection = await chooseCodex(saved?.codexHome);
   const data = path.join(root,'data');
   if (!fs.existsSync(marker) && !await available(3773)) throw Error('Port 3773 became busy. No tunnel was created.');

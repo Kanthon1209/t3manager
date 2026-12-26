@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Icon } from "../Icons";
 import styles from "./enrollment.module.css";
 
@@ -15,10 +15,34 @@ export default function InstallCommands({invitation, disabled}: Props) {
   const [error, setError] = useState("");
   const token = invitation?.invite;
   const origin = window.location.origin;
-  const win = `curl.exe -qfsS ${origin}/win | iex`;
+  const [win, setWin] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  // The browser loads the first step so a clean PC can start without
+  // connecting to the console through Windows curl or PowerShell.
+  useEffect(() => {
+    if (!windows) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    let active = true;
+    setFailed(false);
+    setWin("");
+    fetch("/win", {cache: "no-store", credentials: "omit", redirect: "error", signal: controller.signal})
+      .then(async response => {
+        if (response.status !== 200 || !response.headers.get("content-type")?.startsWith("text/plain")) throw Error();
+        const script = await response.text();
+        if (!script.startsWith("& {") || !script.endsWith("}") || /[\r\n]/.test(script)
+          || !script.includes(`'${origin}/install.ps1'`) || !script.includes("https://nodejs.org/dist/")) throw Error();
+        if (active) setWin(script);
+      })
+      .catch(() => { if (active) setFailed(true); })
+      .finally(() => clearTimeout(timeout));
+    return () => { active = false; controller.abort(); clearTimeout(timeout); };
+  }, [windows, origin, attempt]);
   const unix = `curl -fsS '${origin}/install.sh' |`;
   const command = windows
-    ? token ? `& { $T3Invite='${token}'; ${win} }` : win
+    ? win && token ? `& { $T3Invite='${token}'; ${win} }` : win
     : token ? `${unix} T3_INVITE=${token} sh` : `${unix} sh`;
 
   async function copy() {
@@ -26,7 +50,7 @@ export default function InstallCommands({invitation, disabled}: Props) {
       await navigator.clipboard.writeText(command);
       setCopied(command);
       setError("");
-    } catch { setError("请选中上方命令，手动复制。"); }
+    } catch { setError("请查看完整命令并手动复制。"); }
   }
 
   return <>
@@ -39,10 +63,17 @@ export default function InstallCommands({invitation, disabled}: Props) {
         <button key={label} aria-pressed={windows === (i === 0)}
           onClick={() => { setWindows(i === 0); setCopied(""); setError(""); }}>{label}</button>)}
     </div>
-    <code className={styles.command}>{command}</code>
-    <button className="primary" disabled={disabled} onClick={copy} aria-live="polite">
+    {windows ? <>
+      <p>自动检查 Node.js，缺少所需版本时会安装到当前用户目录。</p>
+      {win ? <details className={styles.preview}>
+        <summary>查看完整命令</summary>
+        <code className={styles.command}>{command}</code>
+      </details> : failed ? <button disabled={disabled} onClick={() => setAttempt(n => n + 1)}>加载失败，点击重试</button>
+        : <p role="status">正在准备命令…</p>}
+    </> : <code className={styles.command}>{command}</code>}
+    {command && <button className="primary" disabled={disabled} onClick={copy} aria-live="polite">
       <Icon name={copied === command ? "check" : "copy"}/>{copied === command ? "已复制" : "复制命令"}
-    </button>
+    </button>}
     {error && <p role="alert">{error}</p>}
     <ol className={styles.steps}>
       <li>在目标电脑的{windows ? " PowerShell " : "终端"}运行命令，填写模型服务商或保留原设置。</li>

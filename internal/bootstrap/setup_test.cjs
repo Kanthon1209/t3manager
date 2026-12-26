@@ -71,7 +71,7 @@ test('model picker updates only installer defaults and keeps manual settings',()
   assert.equal(JSON.parse(fs.readFileSync(file)).defaultModelSelection.model,'manual');
 });
 
-test('check actual versions and reuse an active, unchanged Linux service',()=>{
+test('check actual versions and reuse an active, unchanged Linux service',async ()=>{
   const bin=path.join(root,'bin');
   fs.mkdirSync(bin);
   function fake(name,script) {
@@ -85,7 +85,7 @@ test('check actual versions and reuse an active, unchanged Linux service',()=>{
     tools.codex=fake('codex','echo codex-cli 0.180.0');
     tools.t3=fake('t3','echo t3 v0.1.18');
     tools.frpc=fake('frpc','echo 0.72.1');
-    prepareTools();
+    await prepareTools();
     assert.equal(versionMatches(tools.codex,'--version','codex-cli 0.18'),false);
     const log=path.join(root,'commands');
     fake('systemctl','echo "$2" >> "'+log+'"');
@@ -236,4 +236,19 @@ test('dedicated command redeems through the request body without interactive app
   for (const status of [202,410]) {
     await assert.rejects(waitForProfile(invite,[()=>({status})],()=>assert.fail('unexpected retry')),/失效/);
   }
+});
+
+test('tool download follows HTTPS redirects and rejects insecure destinations',async ()=>{
+  const archive=path.join(root,'example.zip');
+  const redirect=location=>new Response(null,{status:302,headers:{location}});
+  const calls=[];
+  await downloadTool('https://example.org/start',archive,async (url,options)=>{
+    assert.equal(options.redirect,'manual');
+    calls.push(url);
+    return calls.length===1 ? redirect('/archive') : new Response('complete');
+  });
+  assert.deepEqual(calls,['https://example.org/start','https://example.org/archive']);
+  assert.equal(fs.readFileSync(archive,'utf8'),'complete');
+  await assert.rejects(downloadTool('https://example.org/start',archive,
+    async ()=>redirect('http://example.org/unsafe')),/Expected HTTPS/);
 });

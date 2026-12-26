@@ -47,8 +47,11 @@ func TestWindowsLauncher(t *testing.T) {
 			return rec.Body.String()
 		}
 		launcher := get("win.ps1")
-		if len(launcher) > 1024 || strings.ContainsAny(launcher, "\r\n") || strings.Contains(launcher, "INSTALL_") {
-			t.Fatal("expected a single short PowerShell command without placeholders")
+		if len(launcher) > 4096 || strings.ContainsAny(launcher, "\r\n") || strings.Contains(launcher, "INSTALL_") {
+			t.Fatal("expected a single PowerShell command without placeholders")
+		}
+		if !strings.Contains(launcher, "https://nodejs.org/dist/") || !strings.Contains(launcher, "& $runtime -e") || strings.Contains(launcher, "/*") {
+			t.Fatal("expected runtime preparation and Node download")
 		}
 		digest := sha256.Sum256([]byte(get("install.ps1")))
 		if !strings.Contains(launcher, "'"+origin+"/install.ps1'") || !strings.Contains(launcher, "'"+hex.EncodeToString(digest[:])+"'") {

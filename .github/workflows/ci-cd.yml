@@ -38,6 +38,15 @@ jobs:
       - run: test -z "$(gofmt -l cmd internal)"
       - run: go vet ./...
       - run: go test -count=1 ./...
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - run: go test -count=1 -v ./internal/bootstrap -run TestWindows
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -64,7 +73,7 @@ jobs:
           retention-days: 3
   package:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [backend, frontend]
+    needs: [backend, frontend, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:

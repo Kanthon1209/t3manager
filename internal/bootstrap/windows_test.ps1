@@ -1,0 +1,62 @@
+$ErrorActionPreference = 'Stop'
+$env:USERPROFILE = (Get-Location).Path
+$env:PROCESSOR_ARCHITECTURE = 'AMD64'
+$env:PROCESSOR_ARCHITEW6432 = $null
+$env:T3_INVITE = $null
+$env:NODE_OPTIONS = '--require=./mock.cjs'
+$nodePath = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+$version = & $nodePath --version
+$folder = 'node-v22.24.0-win-x64'
+$private = "./.t3-manager/$folder.exe"
+$launcher = Get-Content -Raw ./launcher.ps1
+$installer = Get-Content -Raw ./installer.ps1
+if ($env:OS -eq 'Windows_NT') {
+    $env:PATH = "$env:SystemRoot\System32"
+    New-Item -ItemType Directory $folder | Out-Null
+    Copy-Item $nodePath "$folder/node.exe"
+    Compress-Archive -Path $folder -DestinationPath fixture.zip -CompressionLevel NoCompression
+} else {
+    # Linux CI uses the same PowerShell flow with stand-ins for NTFS and the PE file.
+    $sid = '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'
+    $launcher = $launcher.Replace($sid, "'fixture'")
+    $installer = $installer.Replace($sid, "'fixture'")
+    function icacls.exe { $global:LASTEXITCODE = 0 }
+    Set-Content fixture.zip 'fixture'
+    function Expand-Archive($LiteralPath, $DestinationPath) {
+        New-Item -ItemType Directory "$DestinationPath/$folder" | Out-Null
+        Copy-Item $nodePath "$DestinationPath/$folder/node.exe"
+        & chmod +x "$DestinationPath/$folder/node.exe"
+    }
+}
+$hash = (Get-FileHash fixture.zip).Hash
+$before = (Get-FileHash installer.ps1).Hash.ToLowerInvariant()
+$pattern = '(?<=\x27win-x64\x27; [$]digest = \x27)[a-f0-9]{64}'
+$installer = ($installer -replace $pattern, $hash).Replace("'v22.24.0'", "'$version'")
+[IO.File]::WriteAllText((Resolve-Path installer.ps1).Path, $installer)
+$launcher = ($launcher -replace $pattern, $hash).Replace("'v22.24.0'", "'$version'")
+$launcher = $launcher.Replace($before, (Get-FileHash installer.ps1).Hash)
+$global:downloads = 0
+function curl.exe {
+    if ($args[-3] -ne "https://nodejs.org/dist/v22.24.0/$folder.zip") { throw 'unexpected runtime URL' }
+    $global:downloads++
+    Copy-Item fixture.zip $args[-1]
+    $global:LASTEXITCODE = 0
+}
+$global:LASTEXITCODE = 35
+try {
+    Invoke-Expression ($launcher.Replace($hash, ('0' * 64)))
+    throw 'accepted bad runtime'
+} catch { if ($_.Exception.Message -notlike '*Node.js checksum failed*') { throw } }
+if (Test-Path $private) { throw 'installed unverified runtime' }
+Invoke-Expression $launcher
+if (!(Test-Path $private) -or (Get-Content result) -ne 'generic') { throw 'first installation failed' }
+& { $T3Invite = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'; Invoke-Expression $launcher }
+if ((Get-Content result) -cne 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' -or $env:T3_INVITE -or $T3Invite) { throw 'incorrect invitation scope' }
+if ($global:downloads -ne 2) { throw 'did not reuse the private runtime' }
+Remove-Item result
+Add-Content installer.ps1 'throw "unverified"'
+try {
+    Invoke-Expression $launcher
+    throw 'accepted changed installer'
+} catch { if ($_.Exception.Message -notlike '*Installer changed*') { throw } }
+if (Test-Path result) { throw 'ran changed installer' }

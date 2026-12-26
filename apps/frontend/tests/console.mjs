@@ -20,6 +20,9 @@ try {
     {host: "old." + zone, name: "旧电脑", claimed: true, revokedAt: new Date().toISOString()},
   ];
   const code = "abcdef12".repeat(4);
+  const launcher = "& { 'https://nodejs.org/dist/'; '" + origin + "/install.ps1' }";
+  let failOnce = true;
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {origin});
   let approved;
   await page.route("**/*", async route => {
     const req = route.request();
@@ -27,6 +30,14 @@ try {
     if (url.origin !== origin) return route.abort();
     const path = url.pathname;
     const method = req.method();
+    if (path === "/win") {
+      assert.equal(req.url(), origin + "/win");
+      if (failOnce) {
+        failOnce = false;
+        return route.fulfill({contentType: "text/plain", body: launcher.slice(0,-1)});
+      }
+      return route.fulfill({contentType: "text/plain", body: launcher});
+    }
     if (path === "/api/session") {
       if (method !== "GET") signedIn = method === "POST";
       return route.fulfill(signedIn
@@ -89,12 +100,21 @@ try {
   for (const prefix of ["home", "studio"]) {
     await click("接入电脑");
     await click("Windows");
-    assert.equal(await dialog.locator("code").innerText(), "curl.exe -qfsS " + origin + "/win | iex");
+    if (prefix === "home") await click("加载失败，点击重试");
+    await click("复制命令");
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), launcher);
+    await dialog.getByText("查看完整命令").click();
+    assert.equal(await dialog.locator("code").innerText(), launcher);
+    await fit();
     await click("专属命令");
     await dialog.getByPlaceholder("办公电脑").fill(prefix);
     await dialog.getByPlaceholder("office").fill(prefix);
     await click("生成专属命令");
     await dialog.getByText(prefix + "." + zone, {exact: true}).waitFor();
+    await click("Windows");
+    await click("复制命令");
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
+      "& { $T3Invite='" + "A".repeat(26) + "'; " + launcher + " }");
     await click("macOS / Linux");
     assert.match(await dialog.locator("code").innerText(), /T3_INVITE=A{26} sh$/);
     await fit();
