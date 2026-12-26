@@ -40,7 +40,8 @@
             $stream = [IO.File]::OpenRead($zip);
             try { $actual = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)).Replace('-', '') } finally { $stream.Dispose() };
             if ($actual -ne $digest) { throw 'Node.js checksum failed.' };
-            Expand-Archive -LiteralPath $zip -DestinationPath $stage;
+            & tar.exe -xf $zip -C $stage "$name/node.exe";
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot extract Node.js.' };
             $candidate = Join-Path $stage "$name\node.exe";
             if (!(Test-NodeVersion $candidate)) { throw 'Unexpected Node.js version.' };
             if (Test-Path -LiteralPath $runtime) { [IO.File]::Replace($candidate, $runtime, $null) } else { [IO.File]::Move($candidate, $runtime) };

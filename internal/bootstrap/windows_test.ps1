@@ -14,7 +14,8 @@ if ($env:OS -eq 'Windows_NT') {
     $env:PATH = "$env:SystemRoot\System32"
     New-Item -ItemType Directory $folder | Out-Null
     Copy-Item $nodePath "$folder/node.exe"
-    Compress-Archive -Path $folder -DestinationPath fixture.zip -CompressionLevel NoCompression
+    & tar.exe -a -cf fixture.zip "$folder/node.exe"
+    if ($LASTEXITCODE -ne 0) { throw "fixture creation failed" }
 } else {
     # Linux CI uses the same PowerShell flow with stand-ins for NTFS and the PE file.
     $sid = '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'
@@ -22,7 +23,9 @@ if ($env:OS -eq 'Windows_NT') {
     $installer = $installer.Replace($sid, "'fixture'")
     function icacls.exe { $global:LASTEXITCODE = 0 }
     Set-Content fixture.zip 'fixture'
-    function Expand-Archive($LiteralPath, $DestinationPath) {
+    function tar.exe {
+        $DestinationPath = $args[3]
+        if ($args[4] -ne "$folder/node.exe") { throw 'unexpected archive member' }
         New-Item -ItemType Directory "$DestinationPath/$folder" | Out-Null
         Copy-Item $nodePath "$DestinationPath/$folder/node.exe"
         & chmod +x "$DestinationPath/$folder/node.exe"
