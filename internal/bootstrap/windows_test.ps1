@@ -71,6 +71,17 @@ if ($env:OS -eq 'Windows_NT') {
     if ($global:pathWrites -ne 1 -or $global:fixturePath -ne "C:\Existing Tools;$bin") { throw 'user PATH changed incorrectly' }
     if (@($env:Path -split ';' | Where-Object { $_ -eq $bin }).Count -ne 1) { throw 'process PATH changed incorrectly' }
     if ((tm version) -notlike 'T3 Manager 1.2.3 *' -or $LASTEXITCODE -ne 0) { throw 'tm unavailable without system Node' }
+    # Reproduce an older installation with credentials but no tm or PATH entry.
+    Remove-Item "$bin\tm.cmd"
+    $env:Path = "$env:SystemRoot\System32"
+    $global:fixturePath = 'C:\Existing Tools'
+    Set-Content -Encoding Ascii .t3-manager/managed.json '{"origin":"https://console.example.org"}'
+    Set-Content -Encoding Ascii .t3-manager/frpc.toml 'existing'
+    $saved = Get-FixtureDigest .t3-manager/frpc.toml
+    & { $T3Invite = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'; Invoke-Expression $launcher }
+    if ((tm version) -notlike 'T3 Manager 1.2.3 *' -or $global:pathWrites -ne 2) { throw 'tm repair failed' }
+    if ((Get-FixtureDigest .t3-manager/frpc.toml) -ne $saved -or $env:T3_INVITE -or $T3Invite) { throw 'existing device changed' }
+    if ($global:downloads -ne 2) { throw 'repair downloaded a new runtime' }
 }
 Remove-Item result
 Add-Content installer.ps1 'throw "unverified"'

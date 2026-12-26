@@ -37,7 +37,16 @@ func TestWindowsBootstrap(t *testing.T) {
 	if start < 0 || end <= start {
 		t.Fatal("missing setup source")
 	}
-	setup := original[:start] + "\nif (win) installCLI(); fs.writeFileSync('result',invitation || 'generic');" + original[end:]
+	// Run real setup for the existing-device path without touching any services.
+	setup := original[:start] + `
+if (win && fs.existsSync(config)) {
+  Object.defineProperty(process.stdin,'isTTY',{value:true});
+  Object.defineProperty(process.stdout,'isTTY',{value:true});
+  main().catch(error=>{console.error(error.message);process.exitCode=1;});
+} else {
+  if (win) installCLI();
+  fs.writeFileSync('result',invitation || 'generic');
+}` + original[end:]
 	write("installer.ps1", setup)
 	write("launcher.ps1", strings.Replace(launcher, fmt.Sprintf("%x", sha256.Sum256([]byte(original))), fmt.Sprintf("%x", sha256.Sum256([]byte(setup))), 1))
 	write("mock.cjs", `globalThis.fetch = async (url,options) => {

@@ -427,8 +427,6 @@ async function main() {
   if (!process.stdin.isTTY || !process.stdout.isTTY)
     throw Error('请在交互式终端中运行接入命令。');
   if (!win) process.umask(0o077);
-  if (invitation && fs.existsSync(config))
-    throw Error('这台电脑已有接入配置，未使用专属命令。请用通用命令重新连接。');
   if (invitation && !/^[A-Z2-7]{26}$/.test(invitation))
     throw Error('专属命令不完整，请重新复制。');
   const marker = path.join(root,'managed.json');
@@ -437,6 +435,12 @@ async function main() {
     throw Error('Already managed by a different server.');
   if (!fs.existsSync(marker) && (fs.existsSync(config) || !await available(3773)))
     throw Error('An existing service or configuration was found. Port 3773 must be free. Nothing was replaced.');
+  // A new invitation must never replace a previously managed connection.
+  if (invitation && fs.existsSync(config)) {
+    installCLI();
+    console.log('已保留原接入配置，未领取新地址。可运行 tm status 查看状态，重连原地址请用通用命令。');
+    return;
+  }
   if (platform==='linux') {
     if (spawnSync('systemctl',['--user','show-environment'],quiet).status !== 0)
       throw Error('A running systemd user session is required. Sign in directly as your regular Linux user.');
