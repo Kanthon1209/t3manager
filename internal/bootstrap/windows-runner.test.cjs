@@ -137,6 +137,15 @@ test('tm disables recovery before stopping a managed task',t=>{
   }
 });
 
+function installedCLI(root) {
+  // The installer bundles the shared client helpers into tm.cjs.
+  const source=['client.cjs','tm.cjs'].map(name=>fs.readFileSync(path.join(__dirname,name),'utf8')).join('\n');
+  fs.writeFileSync(path.join(root,'tm.cjs'),source);
+  for (const name of ['windows-processes.ps1','windows-runner.cjs'])
+    fs.copyFileSync(path.join(__dirname,name),path.join(root,name));
+  return require(path.join(root,'tm.cjs'));
+}
+
 test('reset reaps disabled, PID-less supervisors and their own workers only',{timeout:45000},async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"tm's 测试 "));
   const children=[];
@@ -149,9 +158,7 @@ test('reset reaps disabled, PID-less supervisors and their own workers only',{ti
     }
     fs.rmSync(root,{recursive:true,force:true,maxRetries:5});
   });
-  const copy=(name)=>fs.copyFileSync(path.join(__dirname,name),path.join(root,name));
-  for (const name of ['tm.cjs','windows-processes.ps1','windows-runner.cjs']) copy(name);
-  const {tm,service}=require(path.join(root,'tm.cjs'));
+  const {tm,service}=installedCLI(root);
   const config=path.join(root,'frpc.toml');
   fs.writeFileSync(config,'test configuration');
   const log=[];
@@ -217,9 +224,7 @@ test('reset reaps disabled, PID-less supervisors and their own workers only',{ti
 
 test('reset retains credentials and reports a conflicting port after task cleanup',async t=>{
   const {home}=fixture(t);
-  for (const name of ['tm.cjs','windows-runner.cjs'])
-    fs.copyFileSync(path.join(__dirname,name),path.join(home,name));
-  const {tm}=require(path.join(home,'tm.cjs'));
+  const {tm}=installedCLI(home);
   const config=path.join(home,'frpc.toml');
   fs.writeFileSync(config,'fixture');
   const operations=[];
