@@ -27,7 +27,7 @@ func Permissions(db *sql.DB, zone *gateway.Zone) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		var id, epoch int64
-		var tunnel, workspace string
+		var tunnel, workspace, address string
 		predicate := "(name=$1 OR address=$1 OR browser_host=$1)"
 		switch r.URL.Query().Get("mode") {
 		case "tunnel":
@@ -39,7 +39,7 @@ func Permissions(db *sql.DB, zone *gateway.Zone) http.Handler {
 			w.WriteHeader(403)
 			return
 		}
-		err := db.QueryRowContext(ctx, "SELECT id,route_epoch,name,browser_host FROM devices WHERE "+predicate+" AND display_name IS NOT NULL AND unbound_at IS NULL AND paused_at IS NULL", host).Scan(&id, &epoch, &tunnel, &workspace)
+		err := db.QueryRowContext(ctx, "SELECT id,route_epoch,name,browser_host,address FROM devices WHERE "+predicate+" AND display_name IS NOT NULL AND unbound_at IS NULL AND paused_at IS NULL", host).Scan(&id, &epoch, &tunnel, &workspace, &address)
 		if errors.Is(err, sql.ErrNoRows) {
 			w.WriteHeader(403)
 			return
@@ -48,12 +48,13 @@ func Permissions(db *sql.DB, zone *gateway.Zone) http.Handler {
 			w.WriteHeader(503)
 			return
 		}
-		if zone.Prefix(tunnel) == "" || zone.Prefix(workspace) == "" {
+		if zone.Prefix(tunnel) == "" || zone.Prefix(workspace) == "" || zone.Prefix(address) == "" {
 			w.WriteHeader(403)
 			return
 		}
 		w.Header().Set("X-Tunnel-Host", tunnel)
 		w.Header().Set("X-Workspace-Host", workspace)
+		w.Header().Set("X-Public-Host", address)
 		w.Header().Set("X-Route-Epoch", strconv.FormatInt(epoch, 10))
 		// Caddy needs only the status. An older relay must fail closed on aliases.
 		if r.URL.Query().Get("mode") != "" || (host == tunnel && host == workspace) {

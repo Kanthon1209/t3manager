@@ -32,8 +32,8 @@ func (s *server) usableAddress(host string) bool {
 	return prefix != "" && !strings.HasPrefix(prefix, "ws-")
 }
 
-// Only a first-use address can host the application directly. A reused address
-// is a navigation-only alias. Browser storage stays on a single installation.
+// Keep the public address stable. On reuse the gateway presents a new
+// isolated application origin inside the public navigation page.
 func browserHost(ctx context.Context, tx *sql.Tx, host string) (string, error) {
 	result, err := tx.ExecContext(ctx, "INSERT INTO workspace_origins(host) VALUES ($1) ON CONFLICT DO NOTHING", host)
 	if err != nil {

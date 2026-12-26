@@ -487,11 +487,10 @@ async function main() {
   await startTunnel();
   const current=await deviceInfo(fs.readFileSync(config,'utf8'),origin);
   if (current.revoked || current.paused) throw Error('绑定已变更，请在管理台核对设备状态。');
-  const workspace='https://'+current.workspace;
   console.log('设备 '+(current.name||'')+'  访问地址 https://'+current.host);
   console.log('T3 和隧道已连接，已设置自动启动。');
   if (win) console.log('后台任务已接管，重启后登录此账号会自动重连。');
   if (binding) console.log('已恢复原有接入。需要新的配对码时运行 tm pair。');
-  else showWorkspacePairing(data,workspace);
+  else showWorkspacePairing(data,current);
 }
 main().catch(error=>{console.error(error.message);process.exitCode=1;});

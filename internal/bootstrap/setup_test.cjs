@@ -178,6 +178,7 @@ test('Node connection errors are reduced to diagnostic codes',async()=>{
 test('issue fresh T3 pairing credentials for the saved workspace only in a terminal',()=>{
   const profile={host:'work.example.org',gateway:'work.example.org',proxy:'work',token:random()};
   const workspace=workspaceOrigin(tunnelConfig(profile,random()));
+  const device={host:profile.host,workspace:profile.host,id:42};
   assert.equal(workspace,'https://work.example.org');
   for (const host of ['bad..example','work.example.org/other','name@other.org','-host.org',''])
     assert.throws(()=>workspaceOrigin('customDomains = ["'+host+'"]'));
@@ -192,16 +193,19 @@ test('issue fresh T3 pairing credentials for the saved workspace only in a termi
     const credential='demo-code-'+(++calls);
     return JSON.stringify({credential,pairUrl:workspace+'/pair#token='+credential,extra:'unrelated'});
   };
-  assert.throws(()=>showWorkspacePairing(data,workspace,{...terminal,isTTY:false},create),/交互式/);
+  assert.throws(()=>showWorkspacePairing(data,device,{...terminal,isTTY:false},create),/交互式/);
   assert.equal(calls,0);
   for (let i=1;i<=2;i++) {
-    showWorkspacePairing(data,workspace,terminal,create);
+    showWorkspacePairing(data,device,terminal,create);
     const text=output[i-1];
     assert.ok(text.includes(workspace+'/pair#token=demo-code-'+i+'\n'));
     assert.ok(text.trimEnd().endsWith('demo-code-'+i));
     assert.ok(!text.includes('unrelated') && !text.includes(profile.token));
   }
   assert.equal(calls,2);
+  showWorkspacePairing(data,{...device,workspace:'ws-test.example.org'},terminal,create);
+  assert.ok(output[2].includes(workspace+'/pair?device=42#token=demo-code-3\n'));
+  assert.ok(!output[2].includes('ws-test'));
 });
 
 test('pairing errors never echo CLI output or display a mismatched link',()=>{
@@ -213,7 +217,7 @@ test('pairing errors never echo CLI output or display a mismatched link',()=>{
     ()=>JSON.stringify({credential:'private',pairUrl:'https://other.example.org/pair#token=private'}),
     ()=>JSON.stringify({credential:'private',pairUrl:workspace+'/pair#token=different'}),
     ()=>JSON.stringify({credential:'private\nvalue',pairUrl:workspace+'/pair#token=private\nvalue'})
-  ]) assert.throws(()=>showWorkspacePairing(root,workspace,terminal,attempt),
+  ]) assert.throws(()=>showWorkspacePairing(root,{host:'work.example.org',workspace:'work.example.org',id:1},terminal,attempt),
     error=>error.message.includes('隧道已连接') && !error.message.includes('private'));
   assert.equal(writes,0);
 });

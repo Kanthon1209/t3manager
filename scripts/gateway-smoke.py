@@ -114,6 +114,11 @@ class Device(http.server.BaseHTTPRequestHandler):
             return
         body = self.server.label.encode()
         self.send_response(200)
+        if self.headers.get("Sec-Fetch-Dest") == "iframe":
+            body = b'<!doctype html><html><head><script src="/assets/index-test.js"></script></head></html>'
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            self.send_header("X-Frame-Options", "DENY")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -193,15 +198,30 @@ def check_reused(host, profile):
     assert workspace != host and workspace.startswith("ws-")
     connect(profile)
     wait_for(lambda: get(workspace) == (200, profile["proxy"].encode()), "new isolated workspace")
-    for path, status in [("/", 302), ("/api/auth/session", 403), ("/pair", 403)]:
+    for path, status in [("/", 200), ("/draft/abc", 200), ("/api/auth/session", 403), ("/ws", 403), ("/pair", 200)]:
         conn = http.client.HTTPSConnection(host)
         conn.sock = tls(host)
         conn.request("GET", path, headers={"Cookie": "old=fixture"})
         resp = conn.getresponse()
+        assert resp.status == status and not resp.getheader("Location")
+        body = resp.read()
+        if status == 200:
+            assert ("https://" + workspace).encode() in body and b"old=fixture" not in body
+            assert resp.getheader("Cache-Control") == "no-store"
+        else:
+            assert not body
+        conn.close()
+    for dest, status in [("document", 302), ("iframe", 200)]:
+        conn = http.client.HTTPSConnection(workspace)
+        conn.sock = tls(workspace)
+        conn.request("GET", "/draft/abc", headers={"Sec-Fetch-Dest": dest})
+        resp = conn.getresponse()
         assert resp.status == status
         if status == 302:
-            assert resp.getheader("Location") == "https://" + workspace + "/#"
-        assert not resp.read()
+            assert resp.getheader("Location") == "https://" + host + "/draft/abc#"
+        else:
+            assert resp.getheader("Content-Security-Policy") == "frame-ancestors https://" + host
+            assert b"tm-navigation" in resp.read()
         conn.close()
 
 

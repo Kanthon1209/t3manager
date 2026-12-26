@@ -88,6 +88,9 @@ func TestDeviceLifecycle(t *testing.T) {
 		if w.Code != want {
 			t.Fatalf("%s %s got %d want %d", host, mode, w.Code, want)
 		}
+		if want == 204 && w.Header().Get("X-Public-Host") == "" {
+			t.Fatal("missing public address")
+		}
 		return w.Header().Get("X-Tunnel-Host")
 	}
 	dev := func(p Profile, action string, want int) {
@@ -179,6 +182,13 @@ func TestDeviceLifecycle(t *testing.T) {
 	allowed(a, "tunnel", 403)
 	if got := row(b); got.ID == d.ID || got.Workspace == b || got.Workspace != second.Host || first.Token == second.Token {
 		t.Fatal("transfer reused identity or origin")
+	}
+	for _, host := range []string{b, second.Host} {
+		w := httptest.NewRecorder()
+		perm.ServeHTTP(w, httptest.NewRequest("GET", "/ask?domain="+host+"&mode=web", nil))
+		if w.Code != 204 || w.Header().Get("X-Public-Host") != b || w.Header().Get("X-Workspace-Host") != second.Host {
+			t.Fatal("public and isolated addresses do not match transferred registration")
+		}
 	}
 	if allowed(b, "web", 204) != second.Host {
 		t.Fatal("wrong replacement")

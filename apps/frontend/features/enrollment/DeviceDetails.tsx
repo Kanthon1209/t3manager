@@ -42,7 +42,7 @@ export default function DeviceDetails({target: t, stale, hasCommand, open}: Prop
         <button className="secondary" disabled={stale} onClick={() => open("cancel")}>取消授权</button>
       </> : <>
         {!stale && <p>{t.pausedAt ? "已暂停访问，地址仍为这台电脑保留。" : guidance[t.connection]}</p>}
-        {t.workspace && t.workspace !== t.host && <p>此地址会跳转到独立工作区 {t.workspace}，请在新工作区配对。</p>}
+        {t.workspace && t.workspace !== t.host && <p>此地址已重新分配。请使用当前电脑的配对码，之前的登录状态不会沿用。</p>}
         {t.claimed && !stale && <button className="secondary" onClick={copy}>
           <Icon name="copy"/>{message || "复制工作区地址"}
         </button>}

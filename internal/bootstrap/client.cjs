@@ -7,7 +7,8 @@ function workspaceOrigin(text) {
 
 // Keep the pairing credential local to this interactive run. Never relay CLI
 // diagnostics or the complete JSON response to the console or management API.
-function showWorkspacePairing(data, workspace, terminal=process.stdout, execute=run,binary=tools.t3) {
+function showWorkspacePairing(data, device, terminal=process.stdout, execute=run,binary=tools.t3) {
+  const workspace='https://'+device.host;
   if (!terminal.isTTY) throw Error('请在交互式终端中获取 T3 配对码。');
   try {
     const result = execute(binary,[
@@ -16,8 +17,11 @@ function showWorkspacePairing(data, workspace, terminal=process.stdout, execute=
     const {credential,pairUrl} = JSON.parse(result);
     if (typeof credential!=='string' || !/^[a-zA-Z0-9_-]{6,128}$/.test(credential) ||
         pairUrl!==workspace+'/pair#token='+credential) throw Error();
+    // Only a link minted for this registration may pass through a reused address.
+    const link=device.host===device.workspace ? pairUrl :
+      workspace+'/pair?device='+device.id+'#token='+credential;
     terminal.write('请在 5 分钟内打开下方链接，或在 T3 页面输入一次性配对码。请勿转发或截图。\n'+
-      pairUrl+'\nT3 配对码（Token）  '+credential+'\n');
+      link+'\nT3 配对码（Token）  '+credential+'\n');
   } catch {
     throw Error('隧道已连接，但未能显示 T3 配对码。请在本机运行 tm pair 重试。');
   }

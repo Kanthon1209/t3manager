@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <title>T3</title>
+  <style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block}html{color-scheme:light dark}</style>
+</head>
+<body>
+<noscript>请启用 JavaScript 后打开工作区。</noscript>
+<script nonce="SCRIPT_NONCE">
+(() => {
+  const origin = "WORKSPACE_ORIGIN";
+  const path = location.pathname;
+  // A stale /pair#token=... or a previous registration's link cannot
+  // automatically pair with the new device. Never copy query strings.
+  const token = path === "/pair" && location.search === "?device=DEVICE_ID" &&
+    /^#token=[a-zA-Z0-9_-]{6,128}$/.test(location.hash) ? location.hash : "";
+  history.replaceState(null, "", path);
+  const frame = document.createElement("iframe");
+  frame.title = "T3 工作区";
+  frame.allow = "clipboard-read; clipboard-write; fullscreen; microphone; display-capture";
+  frame.sandbox = "allow-scripts allow-same-origin allow-forms allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock";
+  addEventListener("message", event => {
+    if (event.origin !== origin || event.source !== frame.contentWindow) return;
+    const data = event.data;
+    if (data?.type !== "tm-navigation" || typeof data.path !== "string" ||
+        data.path.length > 2048 || !/^\/(?!\/)[a-zA-Z0-9._/-]*$/.test(data.path)) return;
+    if (/^\/(api|assets|ws|socket|files)(\/|$)/.test(data.path)) return;
+    const url = new URL(data.path, location.origin);
+    if (url.origin !== location.origin || url.pathname !== data.path) return;
+    // The frame already owns the history entry, including back/forward.
+    if (data.path !== location.pathname) history.replaceState(null, "", data.path);
+  });
+  frame.src = origin + path + token;
+  document.body.append(frame);
+})();
+</script>
+</body>
+</html>

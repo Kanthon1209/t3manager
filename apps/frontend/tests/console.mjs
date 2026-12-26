@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { resolve } from "node:path";
 
-if (process.env.GITHUB_ACTIONS !== "true") process.exit(0);
-const browser = await chromium.launch({channel: "chrome"});
+if (process.env.GITHUB_ACTIONS !== "true" && !process.env.TEST_CHROME) process.exit(0);
+const browser = await chromium.launch(process.env.TEST_CHROME
+  ? {executablePath: process.env.TEST_CHROME} : {channel: "chrome"});
 try {
   const origin = "https://console.example.org";
   const zone = "work.example.org";
@@ -15,7 +16,7 @@ try {
   let signedIn = false;
   let unavailable = false;
   const devices = [
-    {id: 12, revision: 1, host: "desk." + zone, name: "办公电脑", claimed: true, connection: "online"},
+    {id: 12, revision: 1, host: "desk." + zone, workspace: "ws-test." + zone, name: "办公电脑", claimed: true, connection: "online"},
     {id: 14, revision: 1, name: "笔记本", host: "laptop." + zone, claimed: true, connection: "offline"},
     {id: 13, revision: 1, host: "old." + zone, name: "旧电脑", claimed: true, revokedAt: new Date().toISOString()},
   ];
@@ -105,6 +106,7 @@ try {
   await dialog.waitFor({state: "hidden"});
   assert.deepEqual(approved, {host: "new." + zone, name: "新电脑", code});
   await page.getByRole("link", {name: "进入工作区"}).waitFor();
+  assert.equal(await page.getByRole("link", {name: "进入工作区"}).getAttribute("href"), "https://desk." + zone + "/");
   assert.equal(await rows.count(), 2);
   await page.getByRole("searchbox").fill("LAPTOP.");
   assert.equal(await rows.count(), 1);

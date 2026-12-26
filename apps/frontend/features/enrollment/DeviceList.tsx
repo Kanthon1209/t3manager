@@ -90,7 +90,7 @@ export default function DeviceList({targets, stale, invites, open}: Props) {
               <span className={styles.badge} data-state={state}>{labels[state]}</span>
               <span className={styles.activity}>{activity(t, state)}</span>
               <div className={styles.actions}>
-                {state === "online" && <a href={`https://${t.workspace || t.host}/`} target="_blank" rel="noopener noreferrer">
+                {state === "online" && <a href={`https://${t.host}/`} target="_blank" rel="noopener noreferrer">
                   进入工作区<Icon name="external"/>
                 </a>}
                 {command && !t.transfer && <button disabled={stale} onClick={() => open("command", t.host)}>查看命令</button>}

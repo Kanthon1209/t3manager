@@ -172,7 +172,7 @@ async function localPair(probe) {
     if (result.status!==0) throw Error();
     return result.stdout;
   };
-  showWorkspacePairing(path.join(__dirname,'data'),'https://'+info.workspace,process.stdout,run,saved.t3);
+  showWorkspacePairing(path.join(__dirname,'data'),info,process.stdout,run,saved.t3);
   return 0;
 }
 

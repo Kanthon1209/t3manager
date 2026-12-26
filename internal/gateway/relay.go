@@ -53,7 +53,7 @@ func Serve(zone *Zone) error {
 }
 
 type route struct {
-	id, epoch, tunnel, workspace string
+	id, epoch, tunnel, workspace, address string
 }
 
 func (g *relay) permission(ctx context.Context, host string, tunnel bool) route {
@@ -74,9 +74,10 @@ func (g *relay) permission(ctx context.Context, host string, tunnel bool) route 
 	}
 	defer res.Body.Close()
 	h := res.Header
-	v := route{h.Get("X-Device-ID"), h.Get("X-Route-Epoch"), h.Get("X-Tunnel-Host"), h.Get("X-Workspace-Host")}
+	v := route{h.Get("X-Device-ID"), h.Get("X-Route-Epoch"), h.Get("X-Tunnel-Host"), h.Get("X-Workspace-Host"), h.Get("X-Public-Host")}
 	n, err := strconv.ParseUint(v.id, 10, 24)
-	if res.StatusCode != 204 || err != nil || n == 0 || v.epoch == "" || g.zone.Prefix(v.tunnel) == "" || g.zone.Prefix(v.workspace) == "" || (tunnel && v.tunnel != host) {
+	if res.StatusCode != 204 || err != nil || n == 0 || v.epoch == "" || g.zone.Prefix(v.tunnel) == "" || g.zone.Prefix(v.workspace) == "" || g.zone.Prefix(v.address) == "" ||
+		(tunnel && v.tunnel != host) || (!tunnel && host != v.workspace && host != v.address) {
 		return route{}
 	}
 	return v
@@ -178,18 +179,21 @@ func (g *relay) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		out.WriteHeader(403)
 		return
 	}
-	if !tunnel && host != v.workspace {
-		// Recycled addresses never proxy credentials, API traffic or WebSockets.
-		// An explicit fragment prevents inheritance of an old pairing token.
-		if r.Method != "GET" || r.URL.Path != "/" || r.Header.Get("Upgrade") != "" {
-			out.WriteHeader(403)
+	framed := false
+	if !tunnel && v.address != v.workspace {
+		if host == v.address {
+			v.serveAddress(out, r)
 			return
 		}
-		out.Header().Set("Cache-Control", "no-store")
-		out.Header().Set("Referrer-Policy", "no-referrer")
-		out.Header().Set("Location", "https://"+v.workspace+"/#")
-		out.WriteHeader(http.StatusFound)
-		return
+		if navigation(r) {
+			switch r.Header.Get("Sec-Fetch-Dest") {
+			case "document":
+				v.returnToAddress(out, r)
+				return
+			case "iframe":
+				framed = true
+			}
+		}
 	}
 	w, err := g.acquire(v, tunnel)
 	if err != nil {
@@ -216,6 +220,12 @@ func (g *relay) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		pr.Out.Host = v.tunnel
 		if !tunnel {
 			pr.Out.Header.Set("X-Forwarded-Host", host)
+			if framed {
+				pr.Out.Header.Set("Accept-Encoding", "identity")
+				pr.Out.Header.Del("If-Modified-Since")
+				pr.Out.Header.Del("If-None-Match")
+				pr.Out.Header.Del("Range")
+			}
 			if len(origins) > 0 {
 				pr.Out.Header.Set("Origin", "https://"+v.tunnel)
 			}
@@ -226,6 +236,9 @@ func (g *relay) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			pr.Out.Header.Del("Authorization")
 		}
 	}, ErrorHandler: func(out http.ResponseWriter, _ *http.Request, _ error) { out.WriteHeader(502) }}
+	if framed {
+		proxy.ModifyResponse = v.frameDocument
+	}
 	proxy.ServeHTTP(out, r)
 }
 

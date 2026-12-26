@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: T3 Manager
-  version: 0.13.0
+  version: 0.14.0
 paths:
   /api/health:
     get:
@@ -94,7 +94,7 @@ paths:
                     id: {type: integer, minimum: 1, description: Immutable dynamic registration ID}
                     revision: {type: integer, minimum: 1, description: Pass this value with every management operation}
                     name: {type: string, maxLength: 48}
-                    workspace: {type: string, format: hostname, description: Browser origin hostname for a registered dynamic device. The public host may redirect here.}
+                    workspace: {type: string, format: hostname, description: Isolated browser origin. Always open the public host for navigation.}
                     pausedAt: {type: string, format: date-time}
                     transfer: {type: boolean, description: A transfer is awaiting redemption while this device retains access}
                     pendingUntil: {type: string, format: date-time, description: Include this exact value to cancel the current reservation}
@@ -252,7 +252,7 @@ paths:
                   id: {type: integer, minimum: 1}
                   name: {type: string}
                   host: {type: string, format: hostname}
-                  workspace: {type: string, format: hostname}
+                  workspace: {type: string, format: hostname, description: Internal workspace origin. Pair through host and include the device ID on reused addresses.}
                   paused: {type: boolean}
                   version: {type: string}
         '204': {description: Binding removed and address released}
