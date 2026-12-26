@@ -1,0 +1,13 @@
+.panel { padding: 22px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.panel button { min-height: 42px; padding: 0 16px; border: 1px solid var(--line); font-size: 14px; }
+.row, .actions, .tabs { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.row { justify-content: space-between; margin-bottom: 20px; }
+.row p { margin-top: 3px; }
+.setup, .confirm { display: grid; gap: 14px; margin-bottom: 18px; }
+.panel code { background: #f1f1f3; padding: 14px; font-size: 14px; border-radius: 9px; user-select: all; white-space: pre-wrap; }
+.panel a { color: var(--muted); font-size: 14px; }
+.panel .toggle { background: white; }
+.panel [role=status]:not(:empty) { margin-top: 14px; }
+.tabs button[aria-pressed=true] { border-color: var(--ink); font-weight: 600; }
+.tabs button[aria-pressed=false] { color: var(--muted); }
+@media (max-width: 430px) { .tabs button { padding: 0 10px; } }

@@ -12,9 +12,16 @@ compose() {
     docker compose --project-directory "$PWD" -f "$RELEASE_DIR/compose.yaml" "$@"
 }
 compose config --quiet </dev/null
+if [[ ! -d enrollment ]]; then mkdir -m 755 enrollment; fi
 # The release-specific init script mount changes path even when its content is identical.
 database_flags=()
-if [[ -L current ]] && cmp -s current/compose.yaml "$RELEASE_DIR/compose.yaml" &&
+# Compare both database definitions using the same release path. A console-only
+# mount change should not interrupt the running database.
+database_config() {
+    docker compose --project-directory "$PWD" -f "$1/compose.yaml" config --format json database
+}
+if [[ -L current ]] && previous_db=$(database_config current) &&
+   next_db=$(database_config "$RELEASE_DIR") && [[ "$previous_db" == "$next_db" ]] &&
    cmp -s current/init-role.sh "$RELEASE_DIR/init-role.sh"; then
     database_flags+=(--no-recreate)
 fi

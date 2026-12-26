@@ -1,0 +1,72 @@
+{
+  "linux-x64": {
+    "t3": [
+      "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/t3-0.1.18-linux-x64.tar.gz",
+      "f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2"
+    ],
+    "codex": [
+      "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-x86_64-unknown-linux-musl.tar.gz",
+      "2cb8bcc392ab7d5a18e767bbd7350fbd88d499ada25d6ba7baaf33dc10b70cb2"
+    ],
+    "frp": [
+      "https://github.com/fatedier/frp/releases/download/v0.72.1/frp_0.72.1_linux_amd64.tar.gz",
+      "2cd1ea94ad059d457d52a74a5346fa7807ed196187405e834f5547df20ee4394"
+    ]
+  },
+  "linux-arm64": {
+    "t3": [
+      "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/t3-0.1.18-linux-arm64.tar.gz",
+      "2ca70437fa3e5ab01db0c9f97a8d4a8e9cd5f774815522816536f1ba6ed09bb5"
+    ],
+    "codex": [
+      "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-aarch64-unknown-linux-musl.tar.gz",
+      "bb96fb69894e0047233cb116a231cb14048c48245dd3a78cc4133925e5c580d8"
+    ],
+    "frp": [
+      "https://github.com/fatedier/frp/releases/download/v0.72.1/frp_0.72.1_linux_arm64.tar.gz",
+      "3e871c34999cc25a20078fe3ccd3e58c6bdd339abe7a07320c5431cb08f0ce2d"
+    ]
+  },
+  "darwin-arm64": {
+    "t3": [
+      "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/t3-0.1.18-darwin-arm64.tar.gz",
+      "87f84d2fcce6ddc3bada3373bb32fac216892310a6b7e8891f6f2cbe4090f26d"
+    ],
+    "codex": [
+      "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-aarch64-apple-darwin.tar.gz",
+      "5f97f7d00c22de7823bfd2da5561a0f76c444749b7b0917fd6ffaa33831934b1"
+    ],
+    "frp": [
+      "https://github.com/fatedier/frp/releases/download/v0.72.1/frp_0.72.1_darwin_arm64.tar.gz",
+      "05b04f1b23ada78c1bd683f510914e4631e8726a3c069a2ab0327600b0aea6cc"
+    ]
+  },
+  "win32-x64": {
+    "t3": [
+      "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/t3-0.1.18-win32-x64.zip",
+      "beb0551cc980ea54c04901d3f4266510efa307d27b03fd7f8048a7a41784d26e"
+    ],
+    "codex": [
+      "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-x86_64-pc-windows-msvc.tar.gz",
+      "d2a45511115ca306fe7827d55e202af3ac25a200962a6ac4cdbb35a621dcfa8b"
+    ],
+    "frp": [
+      "https://github.com/fatedier/frp/releases/download/v0.72.1/frp_0.72.1_windows_amd64.zip",
+      "a84999c49c57a6a984b294b569b4432529a526d3772e213da21eb8a2802f4e25"
+    ]
+  },
+  "win32-arm64": {
+    "t3": [
+      "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/t3-0.1.18-win32-arm64.zip",
+      "693bcf25cdf7d3f2ca878502598c78e4ce07a031e600dcc65b7628e1868a39db"
+    ],
+    "codex": [
+      "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-aarch64-pc-windows-msvc.tar.gz",
+      "9cffd269f31e71f7910ce3f1517a272a931cd9a57fedc087a6e31dbae67130bd"
+    ],
+    "frp": [
+      "https://github.com/fatedier/frp/releases/download/v0.72.1/frp_0.72.1_windows_arm64.zip",
+      "3f32faa3c893a044372fd028f4fd52458d5b048337692d92bad812525e41a758"
+    ]
+  }
+}

@@ -62,7 +62,11 @@ func main() {
 	if _, err = os.Stat(web + "/index.html"); err != nil {
 		log.Fatal("Web assets missing")
 	}
-	s := &http.Server{Addr: ":8080", Handler: server.New(db, server.Options{Origin: origin, Web: web, Version: version, Revision: revision}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	profiles, err := server.Profiles("/run/enrollment/profiles.json")
+	if err != nil {
+		log.Fatal("Invalid gateway profiles")
+	}
+	s := &http.Server{Addr: ":8080", Handler: server.New(db, server.Options{Profiles: profiles, Origin: origin, Web: web, Version: version, Revision: revision}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	stop, done := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer done()
 	go func() {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: T3 Manager
-  version: 0.1.3
+  version: 0.2.0
 paths:
   /api/health:
     get:
@@ -70,6 +70,105 @@ paths:
       responses:
         '204': {description: Signed out}
         '403': {description: Origin rejected}
+        '503': {description: Service unavailable}
+  /api/enrollment:
+    get:
+      operationId: enrollmentTargets
+      security: [{session: []}]
+      responses:
+        '200':
+          description: Provisioned device slots
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [host, claimed, pending]
+                  properties:
+                    host: {type: string, format: hostname}
+                    claimed: {type: boolean}
+                    pending: {type: boolean}
+        '401': {description: Session required}
+        '503': {description: Service unavailable}
+    post:
+      operationId: approveEnrollment
+      security: [{session: []}]
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [host, code]
+              additionalProperties: false
+              properties:
+                host: {type: string, format: hostname}
+                code: {type: string, pattern: '^[0-9a-f]{32}$'}
+      responses:
+        '204': {description: Approved for five minutes}
+        '400': {description: Invalid input}
+        '401': {description: Session required}
+        '403': {description: Origin rejected}
+        '404': {description: Unknown host}
+        '409': {description: Slot or code unavailable}
+        '415': {description: Expected JSON}
+        '503': {description: Service unavailable}
+    delete:
+      operationId: cancelPendingEnrollment
+      security: [{session: []}]
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [host]
+              properties:
+                host: {type: string, format: hostname}
+      responses:
+        '204': {description: Cancelled}
+        '400': {description: Invalid input}
+        '401': {description: Session required}
+        '403': {description: Origin rejected}
+        '404': {description: Unknown host}
+        '409': {description: Already claimed}
+        '415': {description: Expected JSON}
+        '503': {description: Service unavailable}
+  /api/enrollment/redeem:
+    post:
+      operationId: redeemEnrollment
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [nonce]
+              properties:
+                nonce: {type: string, pattern: '^[0-9a-f]{64}$', writeOnly: true}
+      responses:
+        '200':
+          description: Device-only tunnel configuration. Never log this response.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [host, gateway, proxy, token]
+                properties:
+                  host: {type: string, format: hostname}
+                  gateway: {type: string, format: hostname}
+                  proxy: {type: string}
+                  token: {type: string, format: password}
+        '202': {description: No active approval}
+        '400': {description: Invalid input}
+        '403': {description: Origin rejected}
+        '409': {description: Already claimed}
+        '415': {description: Expected JSON}
         '503': {description: Service unavailable}
 components:
   parameters:

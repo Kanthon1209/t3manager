@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import Enrollment from "../features/enrollment/Enrollment";
 import overview from "./overview.module.css";
 import styles from "./login.module.css";
 import metadata from "../package.json";
@@ -21,6 +22,7 @@ function Brand() {
 
 export default function Home() {
   const [session,setSession] = useState<Session|null>(null);
+  const [revision,setRevision]=useState(0);
   const [busy,setBusy] = useState(true);
   const [visible,setVisible] = useState(false);
   const [message,setMessage] = useState("");
@@ -95,6 +97,7 @@ export default function Home() {
     setMessage("");
     try {
       if (!await refresh()) setMessage("登录已过期，请重新登录");
+      else setRevision(r=>r+1);
     } catch {
       setMessage("刷新失败，请稍后重试");
     } finally {
@@ -122,6 +125,8 @@ export default function Home() {
         </h2>
         <p>{session.devices ? "设备数量已同步" : "设备接入后会显示在这里"}</p>
       </section>
+      <Enrollment revision={revision} count={session.devices} onChange={async()=>{await refresh();}}
+        onExpired={()=>{setSession(null);setMessage("登录已过期，请重新登录");}}/>
       <div role="alert">{message}</div>
       <div className={overview.account}>
         <span>当前账号 <strong>{session.username}</strong></span>

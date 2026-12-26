@@ -15,17 +15,20 @@ import (
 	"time"
 
 	"github.com/Kanthon1209/t3manager/internal/auth"
+	"github.com/Kanthon1209/t3manager/internal/bootstrap"
 )
 
 const cookieName = "__Host-t3manager"
 
 type Options struct {
 	Origin, Web, Version, Revision string
+	Profiles                       []Profile
 }
 type server struct {
 	Options
-	db      *sql.DB
-	limiter limiter
+	db         *sql.DB
+	limiter    limiter
+	enrollment enrollment
 }
 type attempts struct {
 	start time.Time
@@ -64,6 +67,12 @@ func (l *limiter) allow(ip string, now time.Time) bool {
 func New(db *sql.DB, opt Options) http.Handler {
 	s := &server{Options: opt, db: db}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /install.sh", bootstrap.Installer(opt.Origin, "install.sh"))
+	mux.HandleFunc("GET /install.ps1", bootstrap.Installer(opt.Origin, "install.ps1"))
+	mux.HandleFunc("GET /api/enrollment", s.targets)
+	mux.HandleFunc("POST /api/enrollment", s.targets)
+	mux.HandleFunc("DELETE /api/enrollment", s.targets)
+	mux.HandleFunc("POST /api/enrollment/redeem", s.redeem)
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/session", s.session)
 	mux.HandleFunc("POST /api/session", s.login)

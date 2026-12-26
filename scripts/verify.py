@@ -29,6 +29,13 @@ def verify(origin, release, version):
     if (health.get("status"), health.get("version"), health.get("revision")) != ("ok", version, revision):
         raise ValueError("Incorrect deployed version or revision")
     get("/api/session", 401)
+    if (release / "compose.yaml").is_file() and "/run/enrollment" in (release / "compose.yaml").read_text():
+        get("/api/enrollment", 401)
+        for suffix in ("sh", "ps1"):
+            installer = get("/install." + suffix)
+            if origin.encode() not in installer or b"/*SETUP*/" in installer or b"/api/enrollment/redeem" not in installer:
+                raise ValueError("Unexpected installer")
+        print("Verified installers and enrollment protection")
     page = get("/")
     if page != (release / "web/index.html").read_bytes():
         raise ValueError("Unexpected console page")

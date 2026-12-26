@@ -6,13 +6,13 @@
 | --- | --- | --- |
 | Next.js + TypeScript | apps/frontend | 登录、设备、监控和告警页面 |
 | Go net/http | cmd/server、internal | 权限、配对、设备状态、网关授权、版本策略与审计 |
-| Go 客户端 | apps/agent | 管理本机 frpc，采集心跳和指标，执行已批准的组件更新 |
+| 设备安装 | internal/bootstrap | 两种系统入口共用安装脚本，通过操作系统启动 T3 和 frpc |
 | PostgreSQL | internal/store | 管理平台独立数据库和低权限账号 |
 | OpenAPI | contracts | 接口定义及兼容性检查 |
 | 开发与发布 | task、scripts | 本地检查、版本管理、构建包验证、发布及线上验收 |
 | Caddy、FRP | deployments | HTTPS、WSS、域名路由及隧道转发 |
 
-设备客户端为后续规划。首版由 Go 服务提供静态页面和同源接口。管理平台单独构建和发布，可通过 Caddy 与其他应用共享 HTTPS 入口。管理服务不直接接触 Docker 管理套接字或完整 Caddy 配置。
+设备端不要求手工安装管理客户端。安装脚本执行完毕即退出，常驻进程由操作系统管理。详见[设备接入](../operations/enrollment.md)。首版由 Go 服务提供静态页面和同源接口。管理平台单独构建和发布，可通过 Caddy 与其他应用共享 HTTPS 入口。管理服务不直接接触 Docker 管理套接字或完整 Caddy 配置。
 
 ## 接入和访问
 
