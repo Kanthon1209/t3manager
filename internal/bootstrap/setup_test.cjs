@@ -254,7 +254,9 @@ test('tool download follows HTTPS redirects and rejects insecure destinations',a
 });
 
 test('Windows tasks recover after logon and only accept their own listener',()=>{
-  const script=windowsTask('t3-manager-server',"C:\\User's Home\\worker.cjs",'abc',false);
+  const script=windowsTask('t3-manager-server',"C:\\User's Home\\worker.js",'abc',false);
+  assert.match(script,/wscript\.exe/);
+  assert.doesNotMatch(script,/powershell\.exe|-WindowStyle/i);
   assert.match(script,/-AtLogOn -User/);
   assert.match(script,/-RepetitionInterval \(New-TimeSpan -Minutes 1\)/);
   assert.match(script,/-MultipleInstances IgnoreNew/);

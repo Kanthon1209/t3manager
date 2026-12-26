@@ -57,25 +57,54 @@ test('loopback health requires this proxy, and does not follow redirects',async 
   assert.equal(await reachable(job,async ()=>{throw Error('offline');}),false);
 });
 
-test('PowerShell builds both scheduled triggers without registering a task',()=>{
-  const text=fs.readFileSync(path.join(__dirname,'setup.cjs'),'utf8');
-  const psQuote=s=>"'"+s.replaceAll("'","''")+"'";
-  const task=Function('os','psQuote',text.slice(text.indexOf('function windowsTask('),text.indexOf('function windowsService('))+'\nreturn windowsTask;')(os,psQuote);
-  const command=task('fixture',"C:\\User's Home\\worker.cjs",'abc',false);
-  // Construct actual Windows task objects, intercept all scheduler writes.
-  const script=`
-    $ErrorActionPreference='Stop'
-    Import-Module ScheduledTasks
-    function Get-ScheduledTask {}
-    function Register-ScheduledTask($Trigger,$Settings,$Action,$Principal) {
-      if ($Trigger.Count -ne 2 -or $Trigger[1].Repetition.Interval -ne 'PT1M') {throw 'bad triggers'}
-      if ($Action.Arguments -notlike '*worker.cjs*' -or $Settings.MultipleInstances -ne 'IgnoreNew') {throw 'bad action'}
-      $global:registered=$true
-    }
-    function Start-ScheduledTask { $global:started=$true }
-    ${command}
-    if (!$registered) {throw 'missing registration'}
-    if (!$started) {throw 'missing start'}
-  `;
-  require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{stdio:'inherit'});
+const text=fs.readFileSync(path.join(__dirname,'setup.cjs'),'utf8');
+const psQuote=s=>"'"+s.replaceAll("'","''")+"'";
+const {windowsTask,windowsLauncher}=Function('os','psQuote',
+  text.slice(text.indexOf('function windowsLauncher('),text.indexOf('function windowsService('))+
+  '\nreturn {windowsTask,windowsLauncher};')(os,psQuote);
+
+test('windowless host waits for the worker and forwards its exit code',t=>{
+  const {home}=fixture(t);
+  const launcher=path.join(home,"User's 后台.js");
+  const runner=path.join(home,"User's 后台.cjs");
+  const marker=path.join(home,'finished');
+  fs.writeFileSync(runner,"setTimeout(()=>{require('fs').writeFileSync('finished','ok');process.exit(23)},100);");
+  const source=windowsLauncher(process.execPath,runner);
+  assert.match(source,/, 0, true\)/);
+  assert.doesNotMatch(source,/powershell|cmd\.exe/i);
+  fs.writeFileSync(launcher,source);
+  const invoke=arg=>require('node:child_process').spawnSync(
+    path.join(process.env.SystemRoot,'System32','wscript.exe'),
+    ['//B','//NoLogo','//E:JScript',launcher,arg],{cwd:home,timeout:10000});
+  assert.equal(invoke('check').status,0);
+  assert.equal(fs.existsSync(marker),false);
+  assert.equal(invoke('abc').status,23);
+  assert.equal(fs.readFileSync(marker,'utf8'),'ok');
+});
+
+test('both scheduled actions migrate from PowerShell and keep their triggers',()=>{
+  for (const service of ['server','tunnel']) {
+    const command=windowsTask('fixture-'+service,"C:\\User's Home\\worker.js",'abc',false);
+    // Construct real action and trigger objects, intercept all scheduler writes.
+    const script=`
+      $ErrorActionPreference='Stop'
+      Import-Module ScheduledTasks
+      function Get-ScheduledTask {
+        [pscustomobject]@{Settings=@{Enabled=$true}; State='Running'; Triggers=@(1,2);
+          Actions=@(@{Execute='powershell.exe'; Arguments='-WindowStyle Hidden'})}
+      }
+      function Stop-ScheduledTask { $global:stopped=$true }
+      function Register-ScheduledTask($Trigger,$Settings,$Action,$Principal) {
+        if (!$stopped) {throw 'old task still running'}
+        if ($Trigger.Count -ne 2 -or $Trigger[1].Repetition.Interval -ne 'PT1M') {throw 'bad triggers'}
+        if ($Action.Execute -ne (Join-Path $env:SystemRoot 'System32\\wscript.exe')) {throw 'unexpected host'}
+        if ($Action.Arguments -notlike '//B //NoLogo //E:JScript "*worker.js" abc' -or $Settings.MultipleInstances -ne 'IgnoreNew') {throw 'bad action'}
+        $global:registered=$true
+      }
+      function Start-ScheduledTask { $global:started=$true }
+      ${command}
+      if (!$registered -or !$started) {throw 'incomplete registration'}
+    `;
+    require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{stdio:'inherit'});
+  }
 });

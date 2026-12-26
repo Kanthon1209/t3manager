@@ -161,14 +161,24 @@ function macService(name, args, envPath, selection) {
   else if (!job.stdout.includes('state = running')) run('launchctl',['kickstart',target]);
 }
 
-function windowsTask(name, runner, revision, restart) {
-  const command = '& '+psQuote(process.execPath)+' '+psQuote(runner)+' '+revision+'; exit $LASTEXITCODE';
-  const action = '-NoProfile -NonInteractive -WindowStyle Hidden -Command "' + command + '"';
+// WScript is a GUI host. Wait for Node so the scheduler sees the real lifetime
+// and exit status, without creating an intermediate console on the desktop.
+function windowsLauncher(node, runner) {
+  const command = JSON.stringify('"'+node+'" "'+runner+'"')
+    .replace(/[^\x20-\x7e]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+  return 'var shell = new ActiveXObject("WScript.Shell");\r\n'+
+    'if (WScript.Arguments(0) == "check") WScript.Quit(0);\r\n'+
+    'WScript.Quit(shell.Run('+command+', 0, true));\r\n';
+}
+
+function windowsTask(name, launcher, revision, restart) {
+  const action = '//B //NoLogo //E:JScript "'+launcher+'" '+revision;
   return [
     "$ErrorActionPreference='Stop'",
     '$user=[Security.Principal.WindowsIdentity]::GetCurrent().Name',
     '$name=' + psQuote(name+'-'+os.userInfo().username),
-    '$a=New-ScheduledTaskAction -Execute (Get-Command powershell.exe).Source -WorkingDirectory $env:USERPROFILE -Argument ' + psQuote(action),
+    "$hostPath=Join-Path $env:SystemRoot 'System32\\wscript.exe'",
+    '$a=New-ScheduledTaskAction -Execute $hostPath -WorkingDirectory $env:USERPROFILE -Argument ' + psQuote(action),
     '$old=Get-ScheduledTask -TaskPath \'\\\' -TaskName $name -ErrorAction SilentlyContinue',
     '$changed=(!$old -or !$old.Settings.Enabled -or $old.Actions[0].Arguments -cne $a.Arguments -or $old.Actions[0].Execute -ne $a.Execute -or $old.Triggers.Count -ne 2)',
     'if ($old -and $old.State -eq "Running") { if (!$changed -and '+(restart?'$false':'$true')+') { return }; Stop-ScheduledTask -InputObject $old }',
@@ -189,8 +199,18 @@ function windowsService(name, args, envPath, selection) {
   if (selection) env.CODEX_HOME = selection.dir;
   const job = {args,home,env,pid,config:selection ? undefined : config};
   const source = windowsRunner + '\nsupervise('+JSON.stringify(job)+').catch(()=>process.exit(1));\n';
+  const launcher = path.join(root,name+'.js');
+  const wrapper = windowsLauncher(process.execPath,runner);
+  const updated = writeChanged(launcher,wrapper);
+  // Check host availability before stopping a working installation.
+  try {
+    run(path.join(process.env.SystemRoot,'System32','wscript.exe'),
+      ['//B','//NoLogo','//E:JScript',launcher,'check'],{timeout:10000});
+  } catch {
+    throw Error('无法使用 Windows 脚本宿主启动后台任务，请检查系统策略。');
+  }
   const changed = writeChanged(runner,source);
-  const script = windowsTask(name,runner,sha(source),changed || selection?.restart || !fs.existsSync(pid));
+  const script = windowsTask(name,launcher,sha(wrapper+source),updated || changed || selection?.restart || !fs.existsSync(pid));
   try {
     run('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{timeout:45000});
   } catch {
