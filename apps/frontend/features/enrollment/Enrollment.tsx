@@ -56,7 +56,7 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
   },[pending,count]);
 
   const command = windows
-    ? `& { $s = curl.exe -q -fsS --tlsv1.2 --connect-timeout 15 '${origin}/install.ps1'; if ($LASTEXITCODE -eq 0 -and $s -and $s[0] -eq '& {') { iex ($s -join [char]10) } else { throw 'Installer download failed' } }`
+    ? `curl.exe -qfsS ${origin}/install.ps1 | Out-String | iex`
     : `curl -fsS '${origin}/install.sh' | sh`;
   async function copy() {
     try { await navigator.clipboard.writeText(command); setStatus("已复制安装命令"); }
@@ -109,7 +109,7 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
         <button className="primary" onClick={copy}>复制命令</button>
         <a href={windows?"/install.ps1":"/install.sh"} target="_blank" rel="noreferrer">查看脚本</a>
       </div>
-      <p>在{windows?" PowerShell ":"终端"}中粘贴运行，选择保留当前配置、登录 ChatGPT 或使用自定义服务商。首次接入需打开确认链接。登录电脑后自动启动{windows?"。":"，Linux 服务器可在开机时启动。"}</p>
+      <p>在{windows?" PowerShell ":"终端"}中粘贴运行，按提示填写模型服务商地址、模型名称和密钥。已有配置可保留。首次接入需打开确认链接。登录电脑后自动启动{windows?"。":"，Linux 服务器可在开机时启动。"}</p>
       <p>可重复运行，版本匹配的组件会跳过安装。服务商密钥仅在本机输入和保存。</p>
       <p>{windows?"支持 64 位 Windows 10 / 11。":"支持 Apple 芯片 Mac 和使用 systemd 的 Linux x64 / ARM64。"}</p>
     </div>}

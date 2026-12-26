@@ -109,7 +109,7 @@ async function customProvider(ask,inspect) {
   const args=['-e',"process.stdout.write(require('node:fs').readFileSync(process.argv[1]))",keyFile];
   const content=[
     'model_provider = "t3_custom"','model = '+JSON.stringify(model),
-    '[model_providers.t3_custom]','name = "Custom"','wire_api = "responses"',
+    '[model_providers.t3_custom]','name = "Custom"','wire_api = "responses"','requires_openai_auth = false',
     'base_url = '+JSON.stringify(url),'[model_providers.t3_custom.auth]',
     'command = '+JSON.stringify(process.execPath),'args = '+JSON.stringify(args),''
   ].join('\n');
@@ -131,43 +131,31 @@ async function customProvider(ask,inspect) {
 async function chooseCodex(saved,ask=prompt,inspect=inspectCodex) {
   const original=path.resolve(process.env.CODEX_HOME || path.join(home,'.codex'));
   const dir=saved || original;
-  const state=await inspect(dir);
+  const state={...await inspect(dir)};
   if (path.dirname(dir)===root && path.basename(dir).startsWith('provider-') &&
       (!state.custom || !fs.existsSync(path.join(dir,'provider.key')))) {
     state.usable=false;
     state.label='专用服务商配置或密钥缺失，请重新配置';
   }
   console.log('当前 Codex 方式：'+state.label);
-  if (state.needsEnv) console.log('此配置依赖环境变量。请确认后台服务可读取它，或选 3 单独配置密钥。');
+  if (!state.usable) return customProvider(ask,inspect);
+  if (state.needsEnv) console.log('此配置依赖环境变量。请确认后台服务可读取它，或选 1 单独配置密钥。');
   const options = [
-    ...(state.usable?['1 保留当前设置（默认）']:[]),
-    '2 ChatGPT 官方登录','3 自定义服务商',
-    ...(dir!==original?['4 使用电脑原有的 Codex 配置']:[])
+    '1 填写模型服务商'+(state.custom?'':'（默认）'),
+    '2 保留当前设置'+(state.custom?'（默认）':''),
+    ...(dir!==original?['3 使用电脑原有的 Codex 配置']:[])
   ];
-  const choice=await ask(options.join('  ')+'\n请选择: ');
-  if (state.usable && (choice==='' || choice==='1')) return {dir,model:state.custom ? state.model : undefined};
-  if (choice==='3') return customProvider(ask,inspect);
-  if (choice==='4' && dir!==original) {
+  const choice=await ask(options.join('  ')+'\n请选择: ') || (state.custom?'2':'1');
+  if (choice==='1') return customProvider(ask,inspect);
+  if (choice==='2') return {dir,model:state.custom ? state.model : undefined};
+  if (choice==='3' && dir!==original) {
     const local=await inspect(original);
     if (!local.usable) throw Error('原有 Codex 配置不可用，请重新选择。');
     console.log('已选择电脑原有配置：'+local.label);
     if (local.needsEnv) console.log('请确认后台服务能读取此配置依赖的环境变量。');
     return {dir:original,model:local.custom ? local.model : undefined};
   }
-  if (choice!=='2') throw Error('请选择列出的方式后重试。');
-  if (state.official) return {dir};
-  if (dir!==original && (await inspect(original)).official) return {dir:original};
-  const official=path.join(root,'official');
-  fs.mkdirSync(official,{recursive:true,mode:0o700});
-  const current=await inspect(official);
-  if (!current.official) {
-    if (current.custom || current.usable || current.unreadable)
-      throw Error('专用登录目录已有其他配置，请检查后重试。');
-    run(tools.codex,['login',...(process.env.SSH_CONNECTION?['--device-auth']:[])],
-        {cwd:home,env:codexEnv(official),stdio:'inherit'});
-    if (!(await inspect(official)).official) throw Error('未能确认 ChatGPT 登录。');
-  }
-  return {dir:official};
+  throw Error('请选择列出的方式后重试。');
 }
 
 // T3 maintains its own model picker. Preserve manual defaults and unrelated settings.

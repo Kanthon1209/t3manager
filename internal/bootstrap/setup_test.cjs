@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const test=require('node:test');
 const answers=(...values)=>async()=>values.shift();
-const sample={url:'https://example.invalid/v1',model:'demo/one',custom:true,usable:true};
+const sample={label:'Demo',url:'https://example.invalid/v1',model:'demo/one',custom:true,usable:true};
 const mock=async()=>sample;
 const original=path.join(home,'.codex');
 fs.mkdirSync(root,{recursive:true});
@@ -19,14 +19,14 @@ test('prefer effective provider over cached ChatGPT account and distinguish API 
   assert.equal(classifyCodex({openai_base_url:sample.url},account).custom,true);
   const official=async()=>classifyCodex({},account);
   assert.equal((await chooseCodex(undefined,answers('2'),official)).dir,original);
-  assert.equal((await chooseCodex(root,answers('4'),mock)).dir,original);
+  assert.equal((await chooseCodex(root,answers('3'),mock)).dir,original);
   await assert.rejects(chooseCodex(undefined,answers(''),async()=>({usable:false})));
   if (!process.stdin.isTTY) await assert.rejects(main(),/交互式终端/);
 });
 
 test('custom configuration, keep, repeat and change only the local key',async()=>{
   const key='synthetic-test-value';
-  const configure=value=>chooseCodex(undefined,answers('3',sample.url,sample.model,value),mock);
+  const configure=value=>chooseCodex(undefined,answers('1',sample.url,sample.model,value),mock);
   const choice=await configure(key);
   assert.equal(choice.restart,true);
   assert.equal((await chooseCodex(choice.dir,answers(''),mock)).dir,choice.dir);
@@ -102,15 +102,20 @@ test('check actual versions and reuse an active, unchanged Linux service',()=>{
   } finally { process.env.PATH=previous; }
 });
 
-test('official login is isolated and must be confirmed by Codex',async()=>{
-  const official=path.join(root,'official');
-  tools.codex=path.join(root,'mock-login');
-  fs.writeFileSync(tools.codex,'#!/bin/sh\n[ "$1" = login ] || exit 1\necho ok > "$CODEX_HOME/logged-in"\n',{mode:0o700});
-  const inspect=async dir=>dir===original ? sample :
-    classifyCodex({},fs.existsSync(path.join(dir,'logged-in')) ? {account:{type:'chatgpt'}} : {});
-  const selected=await chooseCodex(undefined,answers('2'),inspect);
-  assert.equal(selected.dir,official);
-  assert.equal(fs.existsSync(path.join(original,'logged-in')),false);
+test('a new device asks for the endpoint immediately and never starts login',async()=>{
+  const inspect=async dir=>dir===original ? classifyCodex({}, {}) : sample;
+  const fields=[];
+  const values=[sample.url,sample.model,'sample-value'];
+  const selected=await chooseCodex(undefined,async(text,hidden)=>{
+    fields.push({text,hidden});
+    return values.shift();
+  },inspect);
+  assert.equal(fields.length,3);
+  assert.match(fields[0].text,/Base URL/);
+  assert.equal(fields[2].hidden,true);
+  assert.equal(selected.model,sample.model);
+  const official=async dir=>dir===original ? classifyCodex({},{account:{type:'chatgpt'}}) : sample;
+  const next=await chooseCodex(undefined,answers('',sample.url,sample.model,'sample-value'),official);
+  assert.equal(next.dir,selected.dir);
   assert.equal(fs.readFileSync(initial,'utf8'),'# keep user settings');
-  await assert.rejects(chooseCodex(undefined,answers('2'),async()=>classifyCodex({},{})),/未能确认/);
 });

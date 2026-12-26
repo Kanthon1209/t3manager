@@ -1,5 +1,6 @@
 & {
     $ErrorActionPreference = 'Stop'
+    if (!$PSCommandPath -and $LASTEXITCODE) { throw 'Installer download failed.' }
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     switch ($arch) {
         'AMD64' { $target = 'win-x64'; $digest = '4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366' }
