@@ -169,16 +169,16 @@ function windowsTask(name, runner, revision, restart) {
     '$user=[Security.Principal.WindowsIdentity]::GetCurrent().Name',
     '$name=' + psQuote(name+'-'+os.userInfo().username),
     '$a=New-ScheduledTaskAction -Execute (Get-Command powershell.exe).Source -WorkingDirectory $env:USERPROFILE -Argument ' + psQuote(action),
-    '$old=Get-ScheduledTask -TaskPath "\\" -TaskName $name -ErrorAction SilentlyContinue',
+    '$old=Get-ScheduledTask -TaskPath \'\\\' -TaskName $name -ErrorAction SilentlyContinue',
     '$changed=(!$old -or !$old.Settings.Enabled -or $old.Actions[0].Arguments -cne $a.Arguments -or $old.Actions[0].Execute -ne $a.Execute -or $old.Triggers.Count -ne 2)',
     'if ($old -and $old.State -eq "Running") { if (!$changed -and '+(restart?'$false':'$true')+') { return }; Stop-ScheduledTask -InputObject $old }',
     'if ($changed) { $p=New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited',
     '$login=New-ScheduledTaskTrigger -AtLogOn -User $user',
     '$retry=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)',
     '$s=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew',
-    'Register-ScheduledTask -TaskPath "\\" -TaskName $name -Action $a -Principal $p -Trigger @($login,$retry) -Settings $s -Force | Out-Null',
+    'Register-ScheduledTask -TaskPath \'\\\' -TaskName $name -Action $a -Principal $p -Trigger @($login,$retry) -Settings $s -Force | Out-Null',
     '}',
-    'Start-ScheduledTask -TaskPath "\\" -TaskName $name'
+    'Start-ScheduledTask -TaskPath \'\\\' -TaskName $name'
   ].join('; ');
 }
 

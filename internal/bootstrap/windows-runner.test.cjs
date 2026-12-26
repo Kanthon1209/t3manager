@@ -64,6 +64,8 @@ test('PowerShell builds both scheduled triggers without registering a task',()=>
   const command=task('fixture',"C:\\User's Home\\worker.cjs",'abc',false);
   // Construct actual Windows task objects, intercept all scheduler writes.
   const script=`
+    $ErrorActionPreference='Stop'
+    Import-Module ScheduledTasks
     function Get-ScheduledTask {}
     function Register-ScheduledTask($Trigger,$Settings,$Action,$Principal) {
       if ($Trigger.Count -ne 2 -or $Trigger[1].Repetition.Interval -ne 'PT1M') {throw 'bad triggers'}
@@ -72,7 +74,8 @@ test('PowerShell builds both scheduled triggers without registering a task',()=>
     }
     function Start-ScheduledTask { $global:started=$true }
     ${command}
-    if (!$registered -or !$started) {throw 'incomplete registration'}
+    if (!$registered) {throw 'missing registration'}
+    if (!$started) {throw 'missing start'}
   `;
   require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{stdio:'inherit'});
 });
