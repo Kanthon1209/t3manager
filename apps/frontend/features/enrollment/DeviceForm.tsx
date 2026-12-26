@@ -17,17 +17,17 @@ export default function DeviceForm({zone, busy, submit, label="确认接入"}: P
     if (!busy && valid && name.trim()) submit(prefix+"."+zone, name.trim());
   }}>
     <label>设备名称
-      <input required maxLength={48} placeholder="办公电脑" value={name}
+      <input required maxLength={48} disabled={busy} placeholder="办公电脑" value={name}
         onChange={event=>setName(event.target.value)} />
     </label>
     <label>访问地址
       <span className={styles.address}>
         <input required autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={32}
-          placeholder="office" value={prefix} onChange={event=>setPrefix(event.target.value.trim().toLowerCase())} />
+          disabled={busy} placeholder="office" value={prefix} onChange={event=>setPrefix(event.target.value.trim().toLowerCase())} />
         <span>.{zone}</span>
       </span>
     </label>
-    <p>{prefix && !valid ? "请使用小写字母、数字或中间的连字符，不以 xn-- 开头。" :
+    <p role={prefix && !valid ? "alert" : undefined}>{prefix && !valid ? "请使用小写字母和数字，连字符只能放在中间，不能以 xn-- 开头。" :
       "领取后地址将绑定这台电脑，撤销后也不能重复使用。"}</p>
     <button className="primary" disabled={busy || !valid || !name.trim()}>{label}</button>
   </form>;

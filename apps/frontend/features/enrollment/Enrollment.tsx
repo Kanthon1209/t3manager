@@ -1,171 +1,175 @@
 import { useEffect, useRef, useState } from "react";
-import InstallCommands, {expiry, type Invitation} from "./InstallCommands";
+import { Icon } from "../Icons";
+import DeviceList from "./DeviceList";
 import DeviceForm from "./DeviceForm";
-import Connection, {type Target} from "./Connection";
+import DeviceDetails from "./DeviceDetails";
+import Dialog from "./Dialog";
+import InstallCommands, { expiry, type Invitation } from "./InstallCommands";
+import { useDevices } from "./useDevices";
 import styles from "./enrollment.module.css";
 
-type Props = { revision: number; count: number; onChange: () => Promise<void>; onExpired: () => void };
+const titles = {
+  setup: "接入电脑", pair: "确认接入", details: "设备详情",
+  command: "专属命令", cancel: "取消授权？", revoke: "撤销访问？",
+};
+type Panel = { view: keyof typeof titles; host?: string; code?: string };
+type Action = "invite" | "approve" | "cancel" | "revoke";
 
-export default function Enrollment({revision, count, onChange, onExpired}: Props) {
-  const [targets, setTargets] = useState<Target[]>([]);
-  const [zone, setZone] = useState("");
-  const [origin, setOrigin] = useState("");
-  const [dedicated,setDedicated] = useState(false);
-  const [invitation,setInvitation] = useState<Invitation>();
-  const [code, setCode] = useState("");
-  const [open, setOpen] = useState(false);
-  const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
+export default function Enrollment({onExpired}: {onExpired: () => void}) {
+  const {targets, loading, stale, updated, zone, load, invites, setInvites, notice, setNotice} = useDevices(onExpired);
+  const [panel, setPanel] = useState<Panel>();
+  const [dedicated, setDedicated] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const write = useRef<AbortController | null>(null);
 
-  const [stale, setStale] = useState(false);
-  const request = useRef(0);
-
-  async function load() {
-    const id = ++request.current;
-    try {
-      const res = await fetch("/api/enrollment",{cache:"no-store", signal:AbortSignal.timeout(8000)});
-      if (id !== request.current) return;
-      if (res.status === 401) { onExpired(); return; }
-      if (!res.ok) throw Error();
-      const list: Target[] = await res.json();
-      if (id !== request.current) return;
-      setStale(false);
-      setZone(res.headers.get("X-Workspace-Zone") || "");
-      setTargets(list);
-      setInvitation(current=>current && list.some(t=>t.host===current.host && t.inviteUntil===current.expiresAt) ? current : undefined);
-      return list;
-    } catch {
-      if (id === request.current) setStale(true);
-    }
+  function show(view: Panel["view"], host?: string) {
+    setError("");
+    setDedicated(false);
+    setPanel({view, host});
   }
-  useEffect(()=>{
-    setOrigin(window.location.origin);
+
+  useEffect(() => {
     const readCode = () => {
       const match = /^#pair=([0-9a-f]{32})$/.exec(location.hash);
-      if (match) {
-        setCode(match[1]);
-        setOpen(true);
-        history.replaceState(history.state, "", location.pathname);
-      }
+      if (!match || write.current) return;
+      history.replaceState(history.state, "", location.pathname + location.search);
+      setError("");
+      setPanel({view: "pair", code: match[1]});
     };
     readCode();
-    window.addEventListener("hashchange",readCode);
-    return ()=>window.removeEventListener("hashchange",readCode);
-  },[]);
-  const pending = targets.some(t=>t.pending);
-  useEffect(()=>{
-    let stopped = false;
-    async function refresh() {
-      if (document.hidden) return;
-      const updated = await load();
-      if (stopped) return;
-      if (updated) {
-        const registered = updated.filter(t=>t.claimed && !t.revokedAt).length;
-        if (pending && !updated.some(t=>t.pending)) {
-          setStatus(registered>count ? "设备已登记" : "确认已结束");
-        }
-        if (registered !== count) {
-          try { await onChange(); } catch { setStale(true); }
-        }
-      }
-    }
-    void refresh();
-    const timer=setInterval(refresh, pending ? 4000 : 15000);
-    document.addEventListener("visibilitychange", refresh);
-    return ()=>{
-      stopped = true;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  },[pending,count,revision]);
+    window.addEventListener("hashchange", readCode);
+    return () => window.removeEventListener("hashchange", readCode);
+  }, [busy]);
 
-  async function issue(host: string, name: string) {
-    setBusy(true); setStatus(""); setError("");
-    try {
-      const res = await fetch("/api/enrollment/invite", {
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({host,name}), signal:AbortSignal.timeout(9000),
-      });
-      if (res.status===401) return onExpired();
-      if (res.status===409) setError("此地址已被占用，请换一个地址。");
-      else if (res.status===400) setError("请检查设备名称和访问地址。");
-      else {
-        if (!res.ok) throw Error();
-        const next: Invitation = await res.json();
-        if (!/^[A-Z2-7]{26}$/.test(next.invite) || next.host!==host) throw Error();
-        setInvitation(next);
-      }
-      await load();
-    } catch {
-      setError("未能获取命令。若地址已在等待接入，请取消后重试。");
-      await load();
-    } finally { setBusy(false); }
-  }
+  useEffect(() => () => { write.current?.abort(); write.current = null; }, []);
 
-  async function authorize(host: string, action: "approve" | "cancel" | "revoke", name?: string) {
-    const cancel = action==="cancel";
-    const revoke = action==="revoke";
-    if (revoke && !window.confirm("撤销 "+host+" 的访问？隧道和已打开的工作区将断开，原地址无法再次使用。")) return;
-    setBusy(true); setStatus(""); setError("");
+  async function submit(action: Action, host: string, name?: string) {
+    if (write.current || stale) return;
+    const controller = new AbortController();
+    write.current = controller;
+    setBusy(true);
+    setNotice("");
+    setError("");
+    const timer = window.setTimeout(() => controller.abort(), 9000);
     try {
-      const res = await fetch(revoke ? "/api/enrollment/revoke" : "/api/enrollment",{
-        method:cancel ? "DELETE" : "POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify(cancel || revoke ? {host} : {host,code,name}),signal:AbortSignal.timeout(9000),
+      const suffix = action === "invite" || action === "revoke" ? "/" + action : "";
+      const res = await fetch("/api/enrollment" + suffix, {
+        method: action === "cancel" ? "DELETE" : "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({host, name, code: action === "approve" ? panel?.code : undefined}),
+        signal: controller.signal,
       });
       if (res.status === 401) return onExpired();
-      if (res.status === 409) setError("地址或确认编号已使用，请更换地址或重新发起接入");
-      else if (res.status === 400) setError("请检查设备名称和访问地址");
+      if (res.status === 409) {
+        setError(action === "invite" ? "此地址已被占用，请换一个地址。" : action === "approve"
+          ? "地址或编号已使用，请更换地址或重新发起接入。" : "设备状态已改变，请重新查看。");
+      } else if (res.status === 400) setError("请检查设备名称和访问地址。");
       else if (!res.ok) throw Error();
       else {
-        if (action==="approve") { setCode(""); setOpen(false); }
-        setStatus(revoke ? "已撤销访问，正在断开连接" : cancel ? "已取消" : "已确认，等待电脑领取配置");
+        if (action === "invite") {
+          const item: Invitation = await res.json();
+          if (item.host !== host || !/^[A-Z2-7]{26}$/.test(item.invite) || !Number.isFinite(Date.parse(item.expiresAt))) throw Error();
+          setInvites(items => [...items.filter(i => i.host !== host), item]);
+          show("command", host);
+        } else {
+          setInvites(items => items.filter(i => i.host !== host));
+          setPanel(undefined);
+          setNotice(action === "approve" ? "已确认接入，请保持电脑终端运行，等待领取配置。" :
+            action === "cancel" ? "已取消授权。" : "已撤销访问，正在断开连接。");
+        }
+        if (action === "invite" || action === "approve") setRevision(value => value + 1);
       }
-      await load();
-      await onChange();
-    } catch { setError("操作未完成，请刷新后查看"); }
-    finally { setBusy(false); }
+    } catch {
+      setError(action === "invite" ? "未能获取命令。若地址已在等待接入，请取消授权后重试。" : "操作结果未知，请刷新状态后查看。");
+    } finally {
+      clearTimeout(timer);
+      if (write.current === controller) {
+        write.current = null;
+        setBusy(false);
+        void load();
+      }
+    }
   }
 
-  return <section className={styles.panel} aria-label="设备接入">
-    {code && open && <div className={styles.confirm}>
-      <strong>核对这台电脑</strong>
-      <p>请与自己电脑终端中的编号核对。请勿确认他人发来的链接。</p>
-      <code>{code}</code>
-      {zone && <DeviceForm key={code} busy={busy || stale} zone={zone}
-        submit={(host,name)=>authorize(host,"approve",name)} />}
-      <button onClick={()=>{setCode("");setOpen(false);}}>放弃本次接入</button>
+  const target = targets.find(t => t.host === panel?.host);
+  const invitation = invites.find(item => item.host === panel?.host);
+  const available = targets.filter(t => !t.claimed && !t.pending && !t.revokedAt);
+  const view = panel?.view;
+  const disabled = busy || stale;
+  const retry = <div className={styles.warning} role="alert">
+    <span>无法更新设备状态，稍后将自动重试。</span>
+    <button disabled={loading} onClick={load}>重试</button>
+  </div>;
+  return <>
+    <div className={styles.toolbar}>
+      <div>
+        <h1>设备总览</h1>
+        <p>{updated ? `${stale ? "上次" : ""}更新于 ${expiry(updated.toISOString())}` :
+          stale ? "更新失败" : "正在获取设备…"}</p>
+      </div>
+      <div className={styles.buttons}>
+        <button className="secondary" aria-label="刷新状态" title="刷新状态" disabled={loading} onClick={load}>
+          <Icon name="refresh"/><span>刷新</span>
+        </button>
+        <button className="primary" onClick={() => show("setup")}><Icon name="add"/>接入电脑</button>
+      </div>
+    </div>
+    {stale && !panel && retry}
+    {notice && <div className={styles.notice} role="status">
+      <Icon name="check"/><span>{notice}</span>
+      <button className={styles.icon} aria-label="关闭通知" onClick={() => setNotice("")}><Icon name="close"/></button>
     </div>}
-    {targets.map(t=><div key={t.host} className={styles.row}>
-      {t.revokedAt ? <div><strong>{t.name}</strong><p>{t.host} · 已撤销</p></div> : t.claimed ? <Connection target={t} stale={stale}/> :
-        <div><strong>{t.name ? t.name+" · " : ""}{t.host}</strong>
-          <p>{t.inviteUntil ? "等待领取专属命令 · "+expiry(t.inviteUntil)+" 到期" : t.pending ? "等待电脑接入 · 5 分钟内有效" : "可接入"}</p>
+    {updated && <DeviceList key={revision} targets={targets} stale={stale} invites={invites}
+      open={show}/>}
+    {panel && <Dialog title={titles[panel.view]} busy={busy} close={() => setPanel(undefined)}>
+      {stale && retry}
+      {!updated && !stale && <p>正在获取设备…</p>}
+      {view === "setup" && <>
+        {zone && <div className={styles.tabs} role="group" aria-label="接入方式">
+          {["通用命令", "专属命令"].map((label, i) =>
+            <button key={label} disabled={busy} aria-pressed={dedicated === (i === 1)}
+              onClick={() => { setDedicated(i === 1); setError(""); }}>{label}</button>)}
         </div>}
-      {t.claimed && t.name && !t.revokedAt && <button className={styles.revoke}
-        disabled={busy} onClick={()=>authorize(t.host,"revoke")}>撤销访问</button>}
-      {t.pending && <button disabled={busy} onClick={()=>authorize(t.host,"cancel")}>取消授权</button>}
-      {open && code && !t.claimed && !t.pending &&
-        <button className="primary" disabled={busy} onClick={()=>authorize(t.host,"approve")}>确认接入</button>}
-    </div>)}
-    {stale && <p role="alert">无法更新连接状态，稍后自动重试</p>}
-    {open && !code && <div className={styles.setup}>
-      {zone && <div className={styles.tabs} role="group" aria-label="接入方式">
-        {["通用命令","专属命令"].map((title,i)=>
-          <button key={title} disabled={busy} aria-pressed={dedicated===(i===1)}
-            onClick={()=>{setDedicated(i===1); setStatus("");setError("");}}>{title}</button>)}
-      </div>}
-      {dedicated && zone ? invitation ? <>
-        <InstallCommands key={invitation.expiresAt} origin={origin} invitation={invitation} disabled={stale || busy}/>
-        <button disabled={busy} onClick={()=>setInvitation(undefined)}>为其他电脑生成命令</button>
-      </> : <>
-        <p>先分配地址，再到新电脑执行命令。无需再次确认，15 分钟内有效。</p>
-        <DeviceForm zone={zone} busy={busy || stale} submit={issue} label="生成专属命令"/>
-      </> : <InstallCommands origin={origin} disabled={busy}/>}
-    </div>}
-    {open && !zone && !stale && !targets.some(t=>!t.claimed&&!t.pending) &&
-      <p>暂无空闲入口。重新连接已登记的电脑可直接重跑安装命令。</p>}
-    <button className={styles.toggle} aria-expanded={open}
-      onClick={()=>{setOpen(!open);setStatus("");setError("");}}>{open?"收起":code?"核对接入请求":"接入电脑"}</button>
-    <p role="status">{status}</p><div role="alert">{error}</div>
-  </section>;
+        {dedicated && zone ? <>
+          <p>先指定名称和地址，再到新电脑运行命令。15 分钟内有效，无需再次确认。</p>
+          <DeviceForm zone={zone} busy={disabled} submit={(host, name) => submit("invite", host, name)} label="生成专属命令"/>
+        </> : <>
+          <p>先在电脑上运行，再回来确认接入。重连已有电脑也用这条命令。</p>
+          <InstallCommands disabled={busy}/>
+          {updated && !zone && !available.length && <p>暂无空闲入口，仅可重连已登记电脑。</p>}
+        </>}
+      </>}
+      {view === "pair" && <>
+        <p>请与自己电脑终端中的编号核对。请勿确认他人发来的链接。</p>
+        <code className={styles.command}>{panel.code}</code>
+        {zone && <DeviceForm key={panel.code} zone={zone} busy={disabled} submit={(host, name) => submit("approve", host, name)}/>}
+        {available.length > 0 && <div className={styles.fixed}>
+          <strong>{zone ? "或使用已有地址" : "选择接入地址"}</strong>
+          {available.map(t => <button key={t.host} className="secondary" disabled={disabled}
+            onClick={() => submit("approve", t.host)}>确认接入 {t.host}</button>)}
+        </div>}
+        {updated && !zone && !available.length && <p>暂无空闲入口。</p>}
+        <button disabled={busy} onClick={() => setPanel(undefined)}>放弃本次接入</button>
+      </>}
+      {view === "command" && (invitation && !stale ?
+        <InstallCommands key={invitation.expiresAt} invitation={invitation} disabled={busy}/> :
+        !stale && <p>{target?.claimed ? "此电脑已接入，请在终端完成 T3 配对。" : "命令已失效，请重新生成。"}</p>)}
+      {view === "details" && (target ? <DeviceDetails target={target} stale={stale} hasCommand={!!invitation}
+        open={action => show(action, target.host)}/> : <p>此授权已结束。</p>)}
+      {(view === "cancel" || view === "revoke") && (target && (view === "cancel" ? target.pending : target.claimed && !target.revokedAt && target.name) ? <>
+        <strong>{target.name} {target.host}</strong>
+        <p>{view === "cancel" ? "本次授权将立即失效。需要接入时，可以重新申请。" :
+          "这台电脑的隧道和已打开的工作区将断开，原地址永远无法再次使用。"}</p>
+        <div className={styles.buttons}>
+          <button className="secondary" disabled={busy} onClick={() => show("details", target.host)}>返回</button>
+          <button className="danger" disabled={disabled} onClick={() => submit(view, target.host)}>
+            {view === "cancel" ? "确认取消授权" : "确认撤销访问"}
+          </button>
+        </div>
+      </> : <p>设备状态已改变，请重新查看。</p>)}
+      {error && <p role="alert">{error}</p>}
+    </Dialog>}
+  </>;
 }

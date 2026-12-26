@@ -12,6 +12,8 @@
 | 开发与发布 | task、scripts | 本地检查、版本管理、构建包验证、发布及线上验收 |
 | Caddy、FRP | deployments | HTTPS、WSS、域名路由及隧道转发 |
 
+前端入口位于 apps/frontend/app。features/session 负责登录表单，features/enrollment 负责设备列表、状态刷新、接入和授权管理。GitHub Actions 的前端构建完成后，tests/console.mjs 使用虚拟设备和隔离的接口响应检查桌面及手机交互。
+
 设备端不要求手工安装管理客户端。安装脚本执行完毕即退出，常驻进程由操作系统管理。详见[设备接入](../operations/enrollment.md)。首版由 Go 服务提供静态页面和同源接口。管理平台单独构建和发布，可通过 Caddy 与其他应用共享 HTTPS 入口。管理服务不直接接触 Docker 管理套接字或完整 Caddy 配置。
 
 ## 接入和访问

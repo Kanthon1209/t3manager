@@ -1,78 +1,52 @@
-.shell {
-  width: min(760px, 100% - 48px);
-  margin: auto;
-  padding: clamp(28px, 6vh, 64px) 0 32px;
+.loading {
+  display: grid;
   min-height: 100svh;
+  place-content: center;
+  text-align: center;
+  gap: 18px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.shell {
+  width: min(1080px, 100% - 80px);
+  min-height: 100svh;
+  margin: auto;
   display: flex;
   flex-direction: column;
 }
 
-.header, .toolbar, .account {
-  display: flex;
-  align-items: center;
+.header, .account { display: flex; align-items: center; }
+.header {
+  min-height: 84px;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
 }
-
-.header button, .toolbar button {
-  min-height: 42px;
-  font-size: 14px;
-  padding: 0 16px;
-}
-
-.logout {
-  border: 1px solid var(--line);
-  background: white;
-}
-
-.logout:enabled:hover { background: #f2f2f4; }
-
-.shell main {
-  flex: 1;
-  margin: clamp(44px, 10vh, 100px) 0 48px;
-}
-
-.summary {
-  display: grid;
-  justify-items: center;
-  text-align: center;
-  padding: clamp(56px, 10vh, 112px) 0;
-  border-block: 1px solid var(--line);
-  margin-top: 26px;
-}
-
-.summary svg {
-  width: 56px;
-  height: 56px;
-  background: #f0f0f2;
+.account { gap: 10px; font-size: 14px; font-weight: 550; }
+.avatar {
   border-radius: 50%;
-  padding: 14px;
-  stroke-width: 1.5;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  background: #eaeaec;
+  font-weight: 650;
 }
+.user { max-width: 25vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account button { min-height: 40px; padding: 0 10px; margin-right: -10px; color: var(--muted); }
+.account button:hover { background: var(--soft); color: var(--ink); }
+.account button svg { width: 17px; }
 
-.summary h2 {
-  margin: 16px 0 5px;
-  font-size: 19px;
-  font-weight: 600;
-}
+.shell main { flex: 1; margin: clamp(36px, 6vh, 68px) 0 56px; }
+.shell main > p { margin-bottom: 16px; }
+.shell footer { padding: 22px 0 30px; border-top: 1px solid var(--line); gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
 
-.shell [role="alert"]:not(:empty) { margin-top: 14px; }
-
-.account {
-  margin-top: 20px;
-  color: var(--muted);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
-.account strong { color: var(--ink); font-weight: 600; }
-.account time { font-variant-numeric: tabular-nums; }
-
-@media (max-width: 520px) {
-  .shell { width: calc(100% - 40px); padding: 24px 0; }
-  .shell main { margin-top: 48px; }
-  .toolbar h1 { font-size: 25px; }
-  .header button, .toolbar button { min-height: 44px; padding: 0 12px; }
-  .account { flex-direction: column; align-items: start; gap: 6px; }
+@media (max-width: 780px) {
+  .shell { width: calc(100% - 36px); }
+  .header { min-height: 68px; }
+  .account { gap: 6px; }
+  .account button span, .user { display: none; }
+  .account button { width: 42px; }
+  .account button svg { width: 20px; }
+  .shell main { margin: 30px 0 38px; }
 }

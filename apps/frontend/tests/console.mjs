@@ -1,0 +1,132 @@
+// Exercise the exported app in CI against an in-memory API, with no real accounts or tunnels.
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { resolve } from "node:path";
+
+if (process.env.GITHUB_ACTIONS !== "true") process.exit(0);
+const browser = await chromium.launch({channel: "chrome"});
+try {
+  const origin = "https://console.example.org";
+  const zone = "work.example.org";
+  const page = await browser.newPage();
+  page.setDefaultTimeout(7000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  let signedIn = false;
+  let unavailable = false;
+  const devices = [
+    {host: "desk." + zone, name: "办公电脑", claimed: true, connection: "online"},
+    {host: "fixed.example.org", claimed: true, connection: "offline"},
+    {host: "old." + zone, name: "旧电脑", claimed: true, revokedAt: new Date().toISOString()},
+  ];
+  const code = "abcdef12".repeat(4);
+  let approved;
+  await page.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    const path = url.pathname;
+    const method = req.method();
+    if (path === "/api/session") {
+      if (method !== "GET") signedIn = method === "POST";
+      return route.fulfill(signedIn
+        ? {json: {username: "admin", version: "test", expiresAt: new Date(Date.now() + 3600000).toISOString()}}
+        : {status: method === "DELETE" ? 204 : 401});
+    }
+    if (path === "/api/enrollment" && method === "GET") {
+      return route.fulfill(unavailable ? {status: 503} : {json: devices, headers: {"X-Workspace-Zone": zone}});
+    }
+    if (path === "/api/enrollment/invite") {
+      const {name, host} = req.postDataJSON();
+      const expiresAt = new Date(Date.now() + 900000).toISOString();
+      devices.push({name, host, pending: true, inviteUntil: expiresAt});
+      return route.fulfill({json: {host, invite: "A".repeat(26), expiresAt}});
+    }
+    if (path === "/api/enrollment") {
+      const data = req.postDataJSON();
+      if (method === "POST") approved = data;
+      if (method === "DELETE") devices.splice(devices.findIndex(t => t.host === data.host), 1);
+      return route.fulfill({status: 204});
+    }
+    if (path === "/api/enrollment/revoke") {
+      devices[0].revokedAt = new Date().toISOString();
+      return route.fulfill({status: 204});
+    }
+    if (path === "/" || path.startsWith("/_next/static/") || path === "/icon.svg") {
+      return route.fulfill({path: resolve("out", path === "/" ? "index.html" : path.slice(1))});
+    }
+    return route.fulfill({status: 404});
+  });
+
+  const click = name => page.getByRole("button", {name, exact: true}).click();
+  const dialog = page.getByRole("dialog");
+  const rows = page.locator("main ul > li");
+  const fit = async () => assert.equal(await page.evaluate(() =>
+    [document.documentElement, ...document.querySelectorAll("dialog[open]")].every(el => el.scrollWidth <= el.clientWidth + 1)), true);
+  await page.goto(origin + "/#pair=" + code);
+  await page.getByLabel("账号", {exact: true}).fill("admin");
+  await page.getByLabel("密码", {exact: true}).fill("example");
+  await click("登录");
+  await dialog.getByText(code).waitFor();
+  assert.equal(new URL(page.url()).hash, "");
+  await dialog.getByPlaceholder("办公电脑").fill("新电脑");
+  await dialog.getByPlaceholder("office").fill("NEW");
+  await click("确认接入");
+  await dialog.waitFor({state: "hidden"});
+  assert.deepEqual(approved, {host: "new." + zone, name: "新电脑", code});
+  await page.getByRole("link", {name: "进入工作区"}).waitFor();
+  assert.equal(await rows.count(), 2);
+  await page.getByRole("searchbox").fill("FIXED.");
+  assert.equal(await rows.count(), 1);
+  await page.getByRole("searchbox").clear();
+  await page.getByRole("button", {name: /^已撤销/}).click();
+  await rows.getByText("旧电脑").waitFor();
+  await page.getByRole("button", {name: /^全部/}).click();
+  await fit();
+
+  await page.setViewportSize({width: 360, height: 740});
+  await fit();
+  for (const prefix of ["home", "studio"]) {
+    await click("接入电脑");
+    await click("Windows");
+    assert.equal(await dialog.locator("code").innerText(), "curl.exe -qfsS " + origin + "/win | iex");
+    await click("专属命令");
+    await dialog.getByPlaceholder("办公电脑").fill(prefix);
+    await dialog.getByPlaceholder("office").fill(prefix);
+    await click("生成专属命令");
+    await dialog.getByText(prefix + "." + zone, {exact: true}).waitFor();
+    await click("macOS / Linux");
+    assert.match(await dialog.locator("code").innerText(), /T3_INVITE=A{26} sh$/);
+    await fit();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state: "hidden"});
+  }
+  await rows.filter({hasText: "home."}).getByText("查看命令").click();
+  await dialog.getByText("home." + zone, {exact: true}).waitFor();
+  await click("关闭");
+  await page.reload();
+  await rows.getByText("home", {exact: true}).waitFor();
+  assert.equal(await page.getByText("查看命令").count(), 0);
+  await click("查看 home 的详情");
+  await click("取消授权");
+  await click("确认取消授权");
+  await rows.getByText("home", {exact: true}).waitFor({state: "hidden"});
+  unavailable = true;
+  await click("刷新状态");
+  await page.getByText(/无法更新设备状态/).waitFor();
+  assert.equal(await page.getByRole("link", {name: "进入工作区"}).count(), 0);
+  unavailable = false;
+  await click("重试");
+  await page.getByRole("link", {name: "进入工作区"}).waitFor();
+  await click("查看 办公电脑 的详情");
+  await click("撤销访问");
+  assert.equal(devices[0].revokedAt, undefined);
+  await click("确认撤销访问");
+  await rows.getByText("办公电脑", {exact: true}).waitFor({state: "hidden"});
+  await click("退出登录");
+  await page.getByRole("heading", {name: "登录"}).waitFor();
+  assert.deepEqual(errors, []);
+  console.log("Console desktop and mobile interaction checks passed");
+} finally {
+  await browser.close();
+}

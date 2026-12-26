@@ -48,7 +48,6 @@ button {
 }
 
 button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-button:disabled { opacity: .65; cursor: wait; }
 
 .primary {
   color: white;
@@ -69,3 +68,23 @@ footer {
   .brand { font-size: 19px; gap: 10px; }
   .brand img { width: 32px; height: 32px; }
 }
+
+:root { --soft: #f1f2f4; --subtle: #64656c; }
+svg { flex-shrink: 0; }
+button, a { transition: background-color .15s, color .15s, border-color .15s; }
+button { font-weight: 550; }
+button:disabled { cursor: default; opacity: .55; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.primary, .secondary, .danger {
+  padding: 0 16px;
+  min-height: 42px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.secondary { border: 1px solid #d9dadd; background: white; }
+.secondary:enabled:hover { background: var(--soft); border-color: #c5c6ca; }
+.danger { background: #b42318; color: white; }
+.danger:enabled:hover { background: #961c13; }
+@media (max-width: 640px) { h1 { font-size: 25px; } }
+@media (prefers-reduced-motion: reduce) { button, a { transition: none; } }
+body:has(dialog[open]) { overflow: hidden; }
