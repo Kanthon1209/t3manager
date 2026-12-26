@@ -16,14 +16,28 @@
     try {
         $name = "node-v22.24.0-$target"
         $runtime = Join-Path $root "$name.exe"
-        if (!(Test-Path -LiteralPath $runtime)) {
+        function Test-NodeVersion($file) {
+            if (!$file -or !(Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+            try {
+                $version = & $file --version 2>$null
+                return ($LASTEXITCODE -eq 0 -and "$version" -ceq 'v22.24.0')
+            } catch { return $false }
+        }
+        $node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (Test-NodeVersion $node.Source) {
+            $runtime = $node.Source
+        } elseif (!(Test-NodeVersion $runtime)) {
             Write-Host 'Preparing private runtime...'
             $zip = Join-Path $stage 'node.zip'
             & curl.exe -q -fSL --proto '=https' --proto-redir '=https' --retry 2 "https://nodejs.org/dist/v22.24.0/$name.zip" -o $zip
             if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $digest) { throw 'Runtime download or checksum failed.' }
             Expand-Archive -LiteralPath $zip -DestinationPath $stage
-            Move-Item -LiteralPath "$stage\$name\node.exe" -Destination $runtime
+            $candidate = Join-Path $stage "$name\node.exe"
+            if (!(Test-NodeVersion $candidate)) { throw 'Unexpected Node.js version.' }
+            if (Test-Path -LiteralPath $runtime) { [IO.File]::Replace($candidate, $runtime, $null) }
+            else { [IO.File]::Move($candidate, $runtime) }
         }
+        Write-Host 'Node.js v22.24.0 ready'
         $source = @'
 /*SETUP*/
 '@

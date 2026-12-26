@@ -109,7 +109,8 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
         <button className="primary" onClick={copy}>复制命令</button>
         <a href={windows?"/install.ps1":"/install.sh"} target="_blank" rel="noreferrer">查看脚本</a>
       </div>
-      <p>在{windows?" PowerShell ":"终端"}中粘贴运行，按提示登录 Codex，再打开确认链接。登录电脑后自动启动{windows?"。":"，Linux 服务器可在开机时启动。"}</p>
+      <p>在{windows?" PowerShell ":"终端"}中粘贴运行，选择保留当前配置、登录 ChatGPT 或使用自定义服务商。首次接入需打开确认链接。登录电脑后自动启动{windows?"。":"，Linux 服务器可在开机时启动。"}</p>
+      <p>可重复运行，版本匹配的组件会跳过安装。服务商密钥仅在本机输入和保存。</p>
       <p>{windows?"支持 64 位 Windows 10 / 11。":"支持 Apple 芯片 Mac 和使用 systemd 的 Linux x64 / ARM64。"}</p>
     </div>}
     {open && !targets.some(t=>!t.claimed&&!t.pending) &&

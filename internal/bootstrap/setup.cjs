@@ -33,82 +33,107 @@ function atomic(file, text) {
   fs.writeFileSync(tmp, text, { flag: 'wx', mode: 0o600 });
   fs.renameSync(tmp, file);
 }
-function install(name, relative) {
+function writeChanged(file, text) {
+  if (fs.existsSync(file) && fs.readFileSync(file,'utf8') === text) return false;
+  atomic(file, text);
+  return true;
+}
+
+function versionMatches(file, flag, expected) {
+  if (!file || !path.isAbsolute(file) || !fs.existsSync(file)) return false;
+  const result = spawnSync(file,[flag],{encoding:'utf8',windowsHide:true,timeout:15000});
+  return result.status === 0 && result.stdout.trim() === expected;
+}
+
+function install(name, relative, expected, flag = '--version') {
   const [url, digest] = bundle[name];
-  const folder = path.join(root, name + '-' + digest.slice(0,12));
-  const binary = path.join(folder, relative + exe);
-  if (!fs.existsSync(binary)) {
-    console.log('Installing ' + name + '...');
-    const archive = path.join(stage, path.basename(url));
-    run('curl' + exe, ['-q','-fSL','--proto','=https','--proto-redir','=https','--retry','2',url,'-o',archive],
-        { stdio: 'inherit' });
-    if (sha(fs.readFileSync(archive)) !== digest) throw Error(name + ' checksum mismatch');
-    const dir = path.join(stage, name);
-    fs.mkdirSync(dir);
-    run('tar' + exe, ['-xf', archive, '-C', dir]);
-    fs.rmSync(archive);
-    const nested = fs.readdirSync(dir, {withFileTypes:true}).filter(e => e.isDirectory());
-    const src = fs.existsSync(path.join(dir, relative + exe)) ? dir :
-      nested.map(e=>path.join(dir,e.name)).find(p=>fs.existsSync(path.join(p,relative+exe)));
-    if (!src) throw Error('Unexpected archive layout for ' + name);
-    fs.renameSync(src, folder);
+  const prefix = name + '-' + digest.slice(0,12);
+  const binary = relative + exe;
+  const program = path.basename(binary);
+  const check = file => versionMatches(file,flag,expected);
+  const local = fs.readdirSync(root).filter(d=>d===prefix || d.startsWith(prefix+'-repair-'))
+    .map(d=>path.join(root,d,binary)).find(check);
+  if (local) return local;
+  const system = spawnSync(win ? 'where.exe' : '/bin/sh',
+    win ? [program] : ['-c','command -v "$1"','sh',program], {encoding:'utf8',windowsHide:true});
+  if (system.status === 0) {
+    const match = system.stdout.trim().split(/\r?\n/).find(check);
+    if (match) return match;
   }
-  return binary;
+  console.log('Installing ' + name + '...');
+  const archive = path.join(stage, path.basename(url));
+  run('curl' + exe, ['-q','-fSL','--proto','=https','--proto-redir','=https','--retry','2',url,'-o',archive],
+      { stdio: 'inherit' });
+  if (sha(fs.readFileSync(archive)) !== digest) throw Error(name + ' checksum mismatch');
+  const dir = path.join(stage, name);
+  fs.mkdirSync(dir);
+  run('tar' + exe, ['-xf', archive, '-C', dir]);
+  fs.rmSync(archive);
+  const nested = fs.readdirSync(dir, {withFileTypes:true}).filter(e => e.isDirectory());
+  const src = [dir,...nested.map(e=>path.join(dir,e.name))].find(p=>check(path.join(p,binary)));
+  if (!src) throw Error('Unexpected layout or version for ' + name);
+  // Never overwrite a running Windows executable or an unrelated system install.
+  let folder = path.join(root,prefix);
+  if (fs.existsSync(folder)) folder += '-repair-' + random().slice(0,12);
+  fs.renameSync(src,folder);
+  return path.join(folder,binary);
 }
 
 function prepareTools() {
   if (!bundle) throw Error('Unsupported system or CPU.');
-  const installed = spawnSync('codex' + exe, ['--version'], {encoding:'utf8',windowsHide:true});
-  tools.codex = installed.status === 0 && installed.stdout.includes('codex-cli')
-    ? run(win ? 'where.exe' : '/bin/sh', win ? ['codex.exe'] : ['-c','command -v codex']).split(/\r?\n/)[0]
-    : install('codex','bin/codex');
-  tools.t3 = install('t3','t3');
-  tools.frpc = install('frp','frpc');
-  console.log(run(tools.codex,['--version']), run(tools.t3,['--version']), 'frpc',run(tools.frpc,['-v']));
-  if (spawnSync(tools.codex, ['login','status'], quiet).status !== 0) {
-    console.log('Sign in to Codex on this computer. No account credentials go to the gateway.');
-    run(tools.codex, ['login', ...(process.env.SSH_CONNECTION ? ['--device-auth'] : [])], {stdio:'inherit'});
-    run(tools.codex, ['login','status'], quiet);
-  }
+  tools.codex = install('codex','bin/codex','codex-cli 0.180.0');
+  tools.t3 = install('t3','t3','t3 v0.1.18');
+  tools.frpc = install('frp','frpc','0.72.1','-v');
+  console.log('Codex 0.180.0, T3 0.1.18, frpc 0.72.1 ready.');
 }
 
-function linuxService(name, args, envPath) {
+function linuxService(name, args, envPath, selection) {
   const dir = path.join(home,'.config/systemd/user');
   fs.mkdirSync(dir,{recursive:true});
   const unit = name + '.service';
-  atomic(path.join(dir,unit), [
+  const changed = writeChanged(path.join(dir,unit), [
     '[Unit]', 'Description=T3 Manager ' + name,'StartLimitIntervalSec=0',
     '[Service]','WorkingDirectory=%h','UMask=0077',
     'Environment=' + unitQuote('PATH=' + envPath),
+    ...(selection ? ['Environment='+unitQuote('CODEX_HOME='+selection.dir)] : []),
     'ExecStart=:' + args.map(unitQuote).join(' '),
     'Restart=always','RestartSec=8','StandardOutput=null','StandardError=null',
     '[Install]', 'WantedBy=default.target',''
   ].join('\n'));
-  run('systemctl',['--user','daemon-reload']);
-  run('systemctl',['--user','enable','--now',unit]);
+  if (changed) run('systemctl',['--user','daemon-reload']);
+  if (spawnSync('systemctl',['--user','is-enabled','--quiet',unit],quiet).status!==0)
+    run('systemctl',['--user','enable',unit]);
+  if (changed || selection?.restart) run('systemctl',['--user','restart',unit]);
+  else if (spawnSync('systemctl',['--user','is-active','--quiet',unit],quiet).status!==0)
+    run('systemctl',['--user','start',unit]);
 }
 
-function macService(name, args, envPath) {
+function macService(name, args, envPath, selection) {
   const label = 'org.t3manager.' + name;
   const dir = path.join(home, 'Library/LaunchAgents');
   const plist = path.join(dir,label+'.plist');
   const domain = 'gui/' + process.getuid();
   fs.mkdirSync(dir,{recursive:true});
   const str = value => '<string>' + xml(value) + '</string>';
-  atomic(plist, '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' +
+  const changed = writeChanged(plist, '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' +
     '<key>Label</key>' + str(label) + '<key>ProgramArguments</key><array>' + args.map(str).join('') +
     '</array><key>WorkingDirectory</key>' + str(home) +
-    '<key>EnvironmentVariables</key><dict><key>PATH</key>' + str(envPath) + '</dict>' +
+    '<key>EnvironmentVariables</key><dict><key>PATH</key>' + str(envPath) +
+    (selection ? '<key>CODEX_HOME</key>'+str(selection.dir) : '') + '</dict>' +
     '<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>8</integer>' +
     '<key>StandardOutPath</key><string>/dev/null</string><key>StandardErrorPath</key><string>/dev/null</string></dict></plist>');
   run('plutil',['-lint',plist]);
-  if (spawnSync('launchctl',['print',domain+'/'+label],quiet).status !== 0)
-    run('launchctl',['bootstrap',domain,plist]);
-  else run('launchctl',['kickstart',domain+'/'+label]);
+  const target=domain+'/'+label;
+  const job=spawnSync('launchctl',['print',target],{encoding:'utf8'});
+  if (job.status===0 && changed) run('launchctl',['bootout',target]);
+  if (job.status!==0 || changed) run('launchctl',['bootstrap',domain,plist]);
+  else if (selection?.restart) run('launchctl',['kickstart','-k',target]);
+  else if (!job.stdout.includes('state = running')) run('launchctl',['kickstart',target]);
 }
 
-function windowsService(name, args, envPath) {
-  const command = '$env:Path=' + psQuote(envPath.replaceAll('\u0022','')) + '; & ' + args.map(psQuote).join(' ') +
+function windowsService(name, args, envPath, selection) {
+  const command = (selection ? '$env:CODEX_HOME='+psQuote(selection.dir)+'; ' : '') +
+    '$env:Path=' + psQuote(envPath.replaceAll('\u0022','')) + '; & ' + args.map(psQuote).join(' ') +
     ' *> $null; exit $LASTEXITCODE';
   const action = '-NoProfile -NonInteractive -WindowStyle Hidden -Command "' + command.replaceAll('"','\\"') + '"';
   const script = [
@@ -116,18 +141,25 @@ function windowsService(name, args, envPath) {
     '$user=[Security.Principal.WindowsIdentity]::GetCurrent().Name',
     '$name=' + psQuote(name+'-'+os.userInfo().username),
     '$a=New-ScheduledTaskAction -Execute (Get-Command powershell.exe).Source -WorkingDirectory $env:USERPROFILE -Argument ' + psQuote(action),
+    '$old=Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue',
+    '$changed=(!$old -or !$old.Settings.Enabled -or $old.Actions[0].Arguments -cne $a.Arguments -or $old.Actions[0].Execute -ne $a.Execute)',
+    'if ($old -and $old.State -eq "Running") { if (!$changed -and '+(selection?.restart?'$false':'$true')+') { return }; Stop-ScheduledTask -TaskName $name }',
+    'if ($changed) {',
     '$p=New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited',
     '$t=New-ScheduledTaskTrigger -AtLogOn -User $user',
     '$s=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew',
     'Register-ScheduledTask -TaskName $name -Action $a -Principal $p -Trigger $t -Settings $s -Force | Out-Null',
+    '}',
     'Start-ScheduledTask -TaskName $name'
   ].join('; ');
   run('powershell.exe',['-NoProfile','-NonInteractive','-Command',script]);
 }
 
-function service(name, args) {
-  const envPath = [path.dirname(tools.codex),path.dirname(tools.t3),process.env.PATH].join(path.delimiter);
-  (win ? windowsService : mac ? macService : linuxService)('t3-manager-'+name,args,envPath);
+function service(name, args, selection) {
+  const envPath = selection
+    ? [path.dirname(tools.codex),path.dirname(tools.t3),process.env.PATH].join(path.delimiter)
+    : process.env.PATH;
+  (win ? windowsService : mac ? macService : linuxService)('t3-manager-'+name,args,envPath,selection);
 }
 
 async function waitUntil(check, failure) {
@@ -214,9 +246,12 @@ async function startTunnel() {
 }
 
 async function main() {
+  if (!process.stdin.isTTY || !process.stdout.isTTY)
+    throw Error('请在交互式终端中运行接入命令。');
   if (!win) process.umask(0o077);
   const marker = path.join(root,'managed.json');
-  if (fs.existsSync(marker) && JSON.parse(fs.readFileSync(marker)).origin!==origin)
+  const saved = fs.existsSync(marker) ? JSON.parse(fs.readFileSync(marker)) : null;
+  if (saved && saved.origin!==origin)
     throw Error('Already managed by a different server.');
   if (!fs.existsSync(marker) && (fs.existsSync(config) || !await available(3773)))
     throw Error('An existing service or configuration was found. Port 3773 must be free. Nothing was replaced.');
@@ -230,10 +265,12 @@ async function main() {
   }
   if (!fs.existsSync(config) && !await available(3774)) throw Error('Local status port 3774 is busy.');
   prepareTools();
+  const selection = await chooseCodex(saved?.codexHome);
   const data = path.join(root,'data');
   if (!fs.existsSync(marker) && !await available(3773)) throw Error('Port 3773 became busy. No tunnel was created.');
-  atomic(marker,JSON.stringify({origin}));
-  service('server',[tools.t3,'serve','--mode','web','--host','127.0.0.1','--port','3773','--base-dir',data,'--no-browser']);
+  const picker = syncModel(data,selection,saved?.picker);
+  writeChanged(marker,JSON.stringify({origin,codexHome:selection.dir,picker}));
+  service('server',[tools.t3,'serve','--mode','web','--host','127.0.0.1','--port','3773','--base-dir',data,'--no-browser'],selection);
   await waitUntil(t3Ready,'T3 did not report an unauthenticated session on 127.0.0.1:3773.');
   console.log('T3 is ready. Checking the gateway...');
   await startTunnel();

@@ -16,7 +16,9 @@ stage=$(mktemp -d "$root/setup.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 name=node-v22.24.0-$target
 runtime="$root/$name"
-if [ ! -x "$runtime" ]; then
+if [ "$(node --version 2>/dev/null || :)" = v22.24.0 ]; then
+ runtime=$(command -v node)
+elif [ "$("$runtime" --version 2>/dev/null || :)" != v22.24.0 ]; then
  echo "Preparing private runtime..."
  curl -q -fSL --proto '=https' --proto-redir '=https' --retry 2 "https://nodejs.org/dist/v22.24.0/$name.tar.gz" -o "$stage/node.tgz"
  if command -v sha256sum >/dev/null; then
@@ -26,8 +28,10 @@ if [ ! -x "$runtime" ]; then
  fi
  [ "${actual%% *}" = "$digest" ] || { echo "Runtime checksum mismatch" >&2; exit 1; }
  tar -xzf "$stage/node.tgz" -C "$stage" "$name/bin/node"
- mv "$stage/$name/bin/node" "$runtime"
+ [ "$("$stage/$name/bin/node" --version)" = v22.24.0 ] || exit 1
+ mv -f "$stage/$name/bin/node" "$runtime"
 fi
+echo "Node.js v22.24.0 ready"
 cat > "$stage/setup.cjs" <<'T3_MANAGER_SOURCE'
 /*SETUP*/
 T3_MANAGER_SOURCE

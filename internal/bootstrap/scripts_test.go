@@ -4,7 +4,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -55,5 +58,46 @@ func TestRenderedSyntax(t *testing.T) {
 	cmd.Stdin = strings.NewReader(source)
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInteractiveSetup(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux service harness")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node not installed")
+	}
+	dir := t.TempDir()
+	tests, err := os.ReadFile("setup_test.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	Installer("https://console.example.org", "install.ps1")(rec, httptest.NewRequest("GET", "/install.ps1", nil))
+	script := rec.Body.String()
+	for _, r := range script {
+		if r > 127 {
+			t.Fatal("Windows installer must survive legacy code pages")
+		}
+	}
+	_, source, ok := strings.Cut(script, "$source = @'\n")
+	if !ok {
+		t.Fatal("missing PowerShell source")
+	}
+	source, _, ok = strings.Cut(source, "\nmain().catch(")
+	if !ok {
+		t.Fatal("missing entry point")
+	}
+	name := filepath.Join(dir, "test.cjs")
+	if err := os.WriteFile(name, append([]byte(source+"\n"), tests...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, name)
+	cmd.Env = []string{"HOME=" + dir, "PATH=/usr/bin:/bin"}
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

@@ -1,0 +1,116 @@
+// Run with the rendered installer and an isolated home directory (scripts_test.go).
+const assert=require('node:assert/strict');
+const test=require('node:test');
+const answers=(...values)=>async()=>values.shift();
+const sample={url:'https://example.invalid/v1',model:'demo/one',custom:true,usable:true};
+const mock=async()=>sample;
+const original=path.join(home,'.codex');
+fs.mkdirSync(root,{recursive:true});
+fs.mkdirSync(original);
+const initial=path.join(original,'config.toml');
+atomic(initial,'# keep user settings');
+
+test('prefer effective provider over cached ChatGPT account and distinguish API keys',async()=>{
+  const account={account:{type:'chatgpt'}};
+  assert.equal(classifyCodex({},account).official,true);
+  assert.equal(classifyCodex({},{}).usable,false);
+  assert.equal(classifyCodex({},{account:{type:'apiKey'}}).official,undefined);
+  assert.equal(classifyCodex({model_provider:'other',model_providers:{other:{env_key:'DEMO'}}},account).needsEnv,true);
+  assert.equal(classifyCodex({openai_base_url:sample.url},account).custom,true);
+  const official=async()=>classifyCodex({},account);
+  assert.equal((await chooseCodex(undefined,answers('2'),official)).dir,original);
+  assert.equal((await chooseCodex(root,answers('4'),mock)).dir,original);
+  await assert.rejects(chooseCodex(undefined,answers(''),async()=>({usable:false})));
+  if (!process.stdin.isTTY) await assert.rejects(main(),/交互式终端/);
+});
+
+test('custom configuration, keep, repeat and change only the local key',async()=>{
+  const key='synthetic-test-value';
+  const configure=value=>chooseCodex(undefined,answers('3',sample.url,sample.model,value),mock);
+  const choice=await configure(key);
+  assert.equal(choice.restart,true);
+  assert.equal((await chooseCodex(choice.dir,answers(''),mock)).dir,choice.dir);
+  assert.equal((await configure(key)).restart,false);
+  const file=path.join(choice.dir,'provider.key');
+  assert.equal(fs.statSync(file).mode & 0o777,0o600);
+  assert.equal(fs.readFileSync(file,'utf8'),key);
+  assert.equal(fs.readFileSync(initial,'utf8'),'# keep user settings');
+  const config=fs.readFileSync(path.join(choice.dir,'config.toml'),'utf8');
+  assert.ok(!config.includes(key));
+  assert.ok(config.includes('wire_api = "responses"'));
+  assert.ok(config.includes('[model_providers.t3_custom.auth]'));
+  assert.equal((await configure('replacement')).restart,true);
+  assert.equal(fs.readFileSync(file,'utf8'),'replacement');
+  fs.unlinkSync(file);
+  await assert.rejects(chooseCodex(choice.dir,answers('1'),mock));
+});
+
+test('reject unsafe endpoints, invalid models and invalid Codex configurations',async()=>{
+  for (const url of ['http://example.org','https://a:b@example.org','https://example.org/?key=x','invalid'])
+    assert.throws(()=>validateURL(url));
+  await assert.rejects(customProvider(answers(sample.url,'bad"model','x'),mock));
+  await assert.rejects(customProvider(answers(sample.url,'demo',''),mock));
+  await assert.rejects(customProvider(answers(sample.url,'different','x'),mock));
+  assert.ok(!fs.readdirSync(root).some(d=>fs.existsSync(path.join(root,d,'provider.key'))));
+});
+
+test('model picker updates only installer defaults and keeps manual settings',()=>{
+  const data=path.join(root,'data');
+  const file=path.join(data,'userdata/settings.json');
+  const first=syncModel(data,{model:'a'});
+  const keep={model:'a'};
+  syncModel(data,keep,first);
+  assert.equal(keep.restart,undefined);
+  const second=syncModel(data,{model:'b'},first);
+  const settings=JSON.parse(fs.readFileSync(file));
+  assert.deepEqual(settings.providerInstances.codex.config.customModels,['b']);
+  assert.equal(settings.defaultModelSelection.model,'b');
+  settings.defaultModelSelection={instanceId:'other',model:'manual'};
+  atomic(file,JSON.stringify(settings));
+  syncModel(data,{},second);
+  assert.equal(JSON.parse(fs.readFileSync(file)).defaultModelSelection.model,'manual');
+});
+
+test('check actual versions and reuse an active, unchanged Linux service',()=>{
+  const bin=path.join(root,'bin');
+  fs.mkdirSync(bin);
+  function fake(name,script) {
+    const file=path.join(bin,name);
+    fs.writeFileSync(file,'#!/bin/sh\n'+script+'\n',{mode:0o700});
+    return file;
+  }
+  const previous=process.env.PATH;
+  process.env.PATH=bin;
+  try {
+    tools.codex=fake('codex','echo codex-cli 0.180.0');
+    tools.t3=fake('t3','echo t3 v0.1.18');
+    tools.frpc=fake('frpc','echo 0.72.1');
+    prepareTools();
+    assert.equal(versionMatches(tools.codex,'--version','codex-cli 0.18'),false);
+    const log=path.join(root,'commands');
+    fake('systemctl','echo "$2" >> "'+log+'"');
+    const select={dir:original};
+    service('server',[tools.t3],select);
+    fs.truncateSync(log);
+    service('server',[tools.t3],select);
+    assert.equal(fs.readFileSync(log,'utf8'),'is-enabled\nis-active\n');
+    service('server',[tools.t3],{dir:root});
+    assert.match(fs.readFileSync(log,'utf8'),/restart/);
+    const unit=fs.readFileSync(path.join(home,'.config/systemd/user/t3-manager-server.service'),'utf8');
+    assert.ok(unit.includes('CODEX_HOME='+root));
+    assert.ok(!unit.includes('synthetic-test-value'));
+  } finally { process.env.PATH=previous; }
+});
+
+test('official login is isolated and must be confirmed by Codex',async()=>{
+  const official=path.join(root,'official');
+  tools.codex=path.join(root,'mock-login');
+  fs.writeFileSync(tools.codex,'#!/bin/sh\n[ "$1" = login ] || exit 1\necho ok > "$CODEX_HOME/logged-in"\n',{mode:0o700});
+  const inspect=async dir=>dir===original ? sample :
+    classifyCodex({},fs.existsSync(path.join(dir,'logged-in')) ? {account:{type:'chatgpt'}} : {});
+  const selected=await chooseCodex(undefined,answers('2'),inspect);
+  assert.equal(selected.dir,official);
+  assert.equal(fs.existsSync(path.join(original,'logged-in')),false);
+  assert.equal(fs.readFileSync(initial,'utf8'),'# keep user settings');
+  await assert.rejects(chooseCodex(undefined,answers('2'),async()=>classifyCodex({},{})),/未能确认/);
+});
