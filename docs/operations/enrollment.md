@@ -41,3 +41,14 @@ Windows 接入命令仅获取并运行 /win 引导脚本。引导脚本通过 HT
 停用已领取的设备需先关闭对应独立 FRP 实例，确认会话断开，轮换凭据并同步管理台配置。确认旧凭据被拒绝后才能解除原登记、分配新入口。领取后发生网络中断且本机没有取得配置时也按此处理。取消待领取授权无法撤销已发凭据。
 
 本机停用时，先停止隧道再停止 T3。Linux 使用 systemctl --user disable --now t3-manager-tunnel.service t3-manager-server.service，再移除对应用户单元并重新加载。仅在确认没有其他服务依赖时恢复原 linger 设置。macOS 使用 launchctl bootout 卸载 ~/Library/LaunchAgents 下的 org.t3manager.t3-manager-tunnel.plist 和 org.t3manager.t3-manager-server.plist 后移除这两个文件。Windows 从任务计划程序中停用、结束并删除以 t3-manager-tunnel- 和 t3-manager-server- 开头且属于当前用户的两项任务。核实进程已停止，保留用户数据目录，妥善销毁已撤销的凭据。
+
+## 设备连接状态
+
+在部署目录的 .env 中将 WORKSPACE_GATEWAY 设为管理台入口网络上 Caddy 的服务名，不含协议或端口。通过该网络的 443 端口访问已登记的工作区域名，保留域名、SNI 和证书校验。不需要开放新端口、挂载 Docker 套接字或在电脑上增装程序。
+
+服务端每 15 秒请求一次已登记工作区的 /api/auth/session，不发送登录凭据，不跟随重定向。登录后的管理页每 15 秒刷新状态，回到页面时立即刷新。自动检查与页面刷新各自计时，手动刷新读取最新一次检查结果。
+
+- 在线表示工作区返回了未登录且支持一次性配对的 T3 会话信息。进入工作区仍须通过 T3 授权。
+- 离线表示 FRP 明确返回没有对应的隧道代理。无法仅据此判定电脑是否关机。
+- 工作区不可用表示网关返回 502、503、504 或服务未返回预期的 T3 会话信息。
+- 未配置网关、检查超时、证书异常、结果超过 45 秒或无法识别响应时显示状态未知。上次在线时间保存在 devices.last_seen，仅成功时更新。

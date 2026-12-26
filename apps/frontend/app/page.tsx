@@ -123,7 +123,7 @@ export default function Home() {
         <h2 id="device-count">
           {session.devices ? `已登记 ${session.devices} 台设备` : "暂无设备"}
         </h2>
-        <p>{session.devices ? "设备数量已同步" : "设备接入后会显示在这里"}</p>
+        <p>{session.devices ? "每 15 秒自动检查连接" : "设备接入后会显示在这里"}</p>
       </section>
       <Enrollment revision={revision} count={session.devices} onChange={async()=>{await refresh();}}
         onExpired={()=>{setSession(null);setMessage("登录已过期，请重新登录");}}/>

@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Connection, {type Target} from "./Connection";
 import styles from "./enrollment.module.css";
 
-type Target = { host: string; pending: boolean; claimed: boolean };
 type Props = { revision: number; count: number; onChange: () => Promise<void>; onExpired: () => void };
 
 export default function Enrollment({revision, count, onChange, onExpired}: Props) {
@@ -14,13 +14,24 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const [stale, setStale] = useState(false);
+  const request = useRef(0);
+
   async function load() {
-    const res = await fetch("/api/enrollment",{cache:"no-store", signal:AbortSignal.timeout(8000)});
-    if (res.status === 401) { onExpired(); return; }
-    if (!res.ok) throw Error();
-    const list: Target[] = await res.json();
-    setTargets(list);
-    return list;
+    const id = ++request.current;
+    try {
+      const res = await fetch("/api/enrollment",{cache:"no-store", signal:AbortSignal.timeout(8000)});
+      if (id !== request.current) return;
+      if (res.status === 401) { onExpired(); return; }
+      if (!res.ok) throw Error();
+      const list: Target[] = await res.json();
+      if (id !== request.current) return;
+      setStale(false);
+      setTargets(list);
+      return list;
+    } catch {
+      if (id === request.current) setStale(true);
+    }
   }
   useEffect(()=>{
     setWindows(/Windows/i.test(navigator.userAgent));
@@ -37,23 +48,32 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
     window.addEventListener("hashchange",readCode);
     return ()=>window.removeEventListener("hashchange",readCode);
   },[]);
-  useEffect(()=>{
-    load().catch(()=>setError("设备信息暂时不可用"));
-  },[count,revision]);
   const pending = targets.some(t=>t.pending);
   useEffect(()=>{
-    if (!pending) return;
-    const timer = setInterval(async()=>{
-      try {
-        const updated = await load();
-        if (updated && !updated.some(t=>t.pending)) {
-          setStatus(updated.filter(t=>t.claimed).length>count ? "设备已登记，请在电脑上查看连接结果" : "确认已结束");
-          await onChange();
+    let stopped = false;
+    async function refresh() {
+      if (document.hidden) return;
+      const updated = await load();
+      if (stopped) return;
+      if (updated) {
+        const registered = updated.filter(t=>t.claimed).length;
+        if (pending && !updated.some(t=>t.pending)) {
+          setStatus(registered>count ? "设备已登记" : "确认已结束");
         }
-      } catch { setError("暂时无法获取设备状态"); }
-    },4000);
-    return ()=>clearInterval(timer);
-  },[pending,count]);
+        if (registered !== count) {
+          try { await onChange(); } catch { setStale(true); }
+        }
+      }
+    }
+    void refresh();
+    const timer=setInterval(refresh, pending ? 4000 : 15000);
+    document.addEventListener("visibilitychange", refresh);
+    return ()=>{
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  },[pending,count,revision]);
 
   const command = windows
     ? `curl.exe -qfsS ${origin}/win | iex`
@@ -90,13 +110,15 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
       <button onClick={()=>{setCode("");setOpen(false);}}>放弃本次接入</button>
     </div>}
     {targets.map(t=><div key={t.host} className={styles.row}>
-      <div><strong>{t.host}</strong>
-        <p>{t.claimed ? "已登记" : t.pending ? "等待电脑接入 · 5 分钟内有效" : "可接入"}</p>
-      </div>
+      {t.claimed ? <Connection target={t} stale={stale}/> :
+        <div><strong>{t.host}</strong>
+          <p>{t.pending ? "等待电脑接入 · 5 分钟内有效" : "可接入"}</p>
+        </div>}
       {t.pending && <button disabled={busy} onClick={()=>authorize(t.host,true)}>取消授权</button>}
       {open && code && !t.claimed && !t.pending &&
         <button className="primary" disabled={busy} onClick={()=>authorize(t.host,false)}>确认接入</button>}
     </div>)}
+    {stale && <p role="alert">无法更新连接状态，稍后自动重试</p>}
     {open && !code && <div className={styles.setup}>
       <strong>在要接入的电脑上运行</strong>
       <div className={styles.tabs}>

@@ -66,9 +66,11 @@ func main() {
 	if err != nil {
 		log.Fatal("Invalid gateway profiles")
 	}
-	s := &http.Server{Addr: ":8080", Handler: server.New(db, server.Options{Profiles: profiles, Origin: origin, Web: web, Version: version, Revision: revision}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	monitor := server.NewMonitor(os.Getenv("WORKSPACE_GATEWAY"))
+	s := &http.Server{Addr: ":8080", Handler: server.New(db, server.Options{Monitor: monitor, Profiles: profiles, Origin: origin, Web: web, Version: version, Revision: revision}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	stop, done := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer done()
+	go monitor.Run(stop, db, profiles)
 	go func() {
 		<-stop.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

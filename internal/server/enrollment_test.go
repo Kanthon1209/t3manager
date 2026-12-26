@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,7 +82,16 @@ func TestEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := fixture()
-	opts := Options{Origin: testOrigin, Profiles: []Profile{p}}
+	monitor := NewMonitor("ingress")
+	probes := 0
+	monitor.client.Transport = testTransport(func(r *http.Request) (*http.Response, error) {
+		probes++
+		if probes == 1 {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(readySession))}, nil
+		}
+		return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("Faithfully yours, frp."))}, nil
+	})
+	opts := Options{Origin: testOrigin, Profiles: []Profile{p}, Monitor: monitor}
 	h := New(db, opts)
 	const path = "/api/enrollment"
 	const redeem = path + "/redeem"
@@ -109,7 +119,19 @@ func TestEnrollment(t *testing.T) {
 	}
 	check(call("GET", path, "", false), 401)
 	check(call("POST", path, form, false), 401)
-	check(call("GET", path, "", true), 200)
+	getTarget := func(state string) target {
+		w := call("GET", path, "", true)
+		check(w, 200)
+		var ts []target
+		if json.Unmarshal(w.Body.Bytes(), &ts) != nil || len(ts) != 1 || ts[0].State != state || strings.Contains(w.Body.String(), p.Gateway) {
+			t.Fatalf("expected device state %s", state)
+		}
+		return ts[0]
+	}
+	monitor.check(ctx, db, p.Host)
+	if getTarget("unregistered").LastSeen != nil || probes != 0 {
+		t.Fatal("probed unregistered device")
+	}
 	check(call("POST", redeem, "{}", false), 400)
 	check(call("POST", redeem, proof, false), 202)
 	check(call("POST", path, strings.Replace(form, p.Host, "other.example.org", 1), true), 404)
@@ -141,6 +163,18 @@ func TestEnrollment(t *testing.T) {
 		t.Fatal("concurrent redemption")
 	}
 	h = New(db, opts)
+	getTarget("unknown")
+	monitor.check(ctx, db, p.Host)
+	online := getTarget("online")
+	if online.LastSeen == nil || online.CheckedAt == nil {
+		t.Fatal("missing successful check")
+	}
+	monitor.check(ctx, db, p.Host)
+	offline := getTarget("offline")
+	if offline.LastSeen == nil || !offline.LastSeen.Equal(*online.LastSeen) {
+		t.Fatal("lost last successful check")
+	}
+	check(call("GET", path, "", false), 401)
 	check(call("POST", path, form, true), 409)
 	check(call("DELETE", path, form, true), 409)
 	check(call("POST", redeem, proof, false), 202)

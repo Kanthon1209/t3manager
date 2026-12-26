@@ -94,9 +94,11 @@ func readJSON(w http.ResponseWriter, r *http.Request, body any) bool {
 }
 
 type target struct {
-	Host    string `json:"host"`
-	Claimed bool   `json:"claimed"`
-	Pending bool   `json:"pending"`
+	sample
+	LastSeen *time.Time `json:"lastSeen,omitempty"`
+	Host     string     `json:"host"`
+	Claimed  bool       `json:"claimed"`
+	Pending  bool       `json:"pending"`
 }
 
 func (s *server) targets(w http.ResponseWriter, r *http.Request) {
@@ -122,15 +124,21 @@ func (s *server) targets(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" && form.Host != p.Host {
 			continue
 		}
-		var claimed bool
-		if err := s.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM devices WHERE name=$1)", p.Host).Scan(&claimed); err != nil {
+		var lastSeen *time.Time
+		err := s.db.QueryRowContext(r.Context(), "SELECT last_seen FROM devices WHERE name=$1", p.Host).Scan(&lastSeen)
+		claimed := err == nil
+		if !claimed && !errors.Is(err, sql.ErrNoRows) {
 			w.WriteHeader(503)
 			return
 		}
 		now := time.Now()
 		pending := e.pending[p.Host].until.After(now)
 		if r.Method == "GET" {
-			list = append(list, target{p.Host, claimed, pending})
+			t := target{Host: p.Host, Claimed: claimed, Pending: pending, LastSeen: lastSeen, sample: sample{State: "unregistered"}}
+			if claimed {
+				t.sample = s.Monitor.current(p.Host, now)
+			}
+			list = append(list, t)
 			continue
 		}
 		if claimed {

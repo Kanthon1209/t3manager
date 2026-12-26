@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: T3 Manager
-  version: 0.4.0
+  version: 0.5.0
 paths:
   /api/health:
     get:
@@ -84,11 +84,17 @@ paths:
                 type: array
                 items:
                   type: object
-                  required: [host, claimed, pending]
+                  required: [host, claimed, pending, connection]
                   properties:
                     host: {type: string, format: hostname}
                     claimed: {type: boolean}
                     pending: {type: boolean}
+                    connection:
+                      type: string
+                      enum: [unregistered, online, offline, unavailable, unknown]
+                      description: Workspace reachability through the configured ingress. Offline requires a missing FRP proxy.
+                    checkedAt: {type: string, format: date-time}
+                    lastSeen: {type: string, format: date-time, description: Last successful T3 session check}
         '401': {description: Session required}
         '503': {description: Service unavailable}
     post:

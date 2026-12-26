@@ -28,6 +28,7 @@ services:
         condition: service_healthy
     environment:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set the public HTTPS origin}
+      WORKSPACE_GATEWAY: ${WORKSPACE_GATEWAY:-}
       PGHOST: database
       PGDATABASE: manager
       PGUSER: manager

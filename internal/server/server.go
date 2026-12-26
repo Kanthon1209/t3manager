@@ -21,6 +21,7 @@ import (
 const cookieName = "__Host-t3manager"
 
 type Options struct {
+	Monitor                        *Monitor
 	Origin, Web, Version, Revision string
 	Profiles                       []Profile
 }
