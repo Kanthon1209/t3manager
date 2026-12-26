@@ -35,7 +35,9 @@ func Installer(origin, name string) http.HandlerFunc {
 		source = ascii.String()
 	}
 	script := strings.Replace(read(name), "/*SETUP*/", source, 1)
+	length := fmt.Sprint(len(script))
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", length)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte(script))
 	}

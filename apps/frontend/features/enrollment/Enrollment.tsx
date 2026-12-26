@@ -56,7 +56,7 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
   },[pending,count]);
 
   const command = windows
-    ? `curl.exe -qfsS ${origin}/install.ps1 | Out-String | iex`
+    ? `foreach($i in 1..3){$s=curl.exe -qfsS --http1.1 ${origin}/install.ps1 | Out-String; if(!$LASTEXITCODE -and $s){iex $s; break}}`
     : `curl -fsS '${origin}/install.sh' | sh`;
   async function copy() {
     try { await navigator.clipboard.writeText(command); setStatus("已复制安装命令"); }

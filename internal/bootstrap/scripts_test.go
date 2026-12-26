@@ -37,6 +37,9 @@ func TestPackages(t *testing.T) {
 func TestRenderedSyntax(t *testing.T) {
 	rec := httptest.NewRecorder()
 	Installer("https://console.example.org", "install.sh")(rec, httptest.NewRequest("GET", "/install.sh", nil))
+	if rec.Result().ContentLength != int64(rec.Body.Len()) {
+		t.Fatal("installer length must match the complete response")
+	}
 	script := rec.Body.String()
 	cmd := exec.Command("sh", "-n")
 	cmd.Stdin = strings.NewReader(script)
@@ -76,6 +79,9 @@ func TestInteractiveSetup(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	Installer("https://console.example.org", "install.ps1")(rec, httptest.NewRequest("GET", "/install.ps1", nil))
+	if rec.Result().ContentLength != int64(rec.Body.Len()) {
+		t.Fatal("installer length must match the complete response")
+	}
 	script := rec.Body.String()
 	for _, r := range script {
 		if r > 127 {

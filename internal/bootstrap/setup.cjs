@@ -184,28 +184,84 @@ async function t3Ready() {
   } catch { return false; }
 }
 
+// Use the same HTTPS client as the installer on Windows. Never put the nonce
+// on the command line or log the response, which can contain a gateway token.
+function curlRedeem(nonce,timeout,execute=spawnSync) {
+  const result=execute('curl'+exe,[
+    '-q','-sS','--http1.1','--proto','=https','--max-time',String(timeout/1000),
+    '-H','Origin: '+origin,'-H','Content-Type: application/json',
+    '--data-binary','@-','--write-out','\\n%{http_code}',origin+'/api/enrollment/redeem'
+  ],{input:JSON.stringify({nonce}),encoding:'utf8',timeout:timeout+1000,windowsHide:true,maxBuffer:65536});
+  const raw=result.stdout || '';
+  const status=Number(raw.slice(-3));
+  if (result.status!==0) {
+    if (raw.endsWith('\n200')) return {status:200,profile:null};
+    return {failure:'curl '+(result.status ?? 'timeout')};
+  }
+  return {status,profile:status===200 ? parseProfile(raw.slice(0,-4)) : null};
+}
+
+function parseProfile(body) {
+  try { return JSON.parse(body); } catch { return null; }
+}
+
+async function nodeRedeem(nonce,timeout) {
+  let response;
+  try {
+    response=await fetch(origin+'/api/enrollment/redeem',{
+      method:'POST',redirect:'error',signal:AbortSignal.timeout(timeout),
+      headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({nonce})
+    });
+    if (response.status===200) return {status:200,profile:parseProfile(await response.text())};
+    await response.body?.cancel();
+    return {status:response.status};
+  } catch (error) {
+    if (response?.status===200) return {status:200,profile:null};
+    const code=error.cause?.code;
+    return {failure:error.name==='TimeoutError' ? 'Node timeout' :
+      'Node '+(/^[A-Z0-9_]{1,60}$/.test(code) ? code : 'network error')};
+  }
+}
+
+async function waitForProfile(nonce,clients=win ? [curlRedeem,nodeRedeem] : [nodeRedeem,curlRedeem],
+                              pause=sleep,now=Date.now) {
+  const deadline=now()+600000;
+  let client=0, failures=0;
+  while (now()<deadline) {
+    const {status,profile,failure}=await clients[client](nonce,Math.max(1,Math.min(10000,deadline-now())));
+    if (status===200) {
+      if (!profile) throw Error('接入配置未完整收到，请先在管理台检查设备是否已登记。');
+      return profile;
+    }
+    if (status===202) {
+      if (failures) console.log('已恢复连接，继续等待确认。');
+      failures=0;
+    } else {
+      if (!failure && ![408,429,500,502,503,504].includes(status))
+        throw Error('管理台拒绝接入（HTTP '+status+'），请检查设备登记状态。');
+      if (failure) client=1-client;
+      failures++;
+      if (failures<=2 || failures%5===0)
+        console.log('连接管理台失败（'+(failure || 'HTTP '+status)+'），正在重试，请保留当前确认链接。');
+    }
+    const delay=failures ? Math.min(15000,1500 * 2**Math.min(failures-1,4)) : 3000;
+    await pause(Math.min(delay,Math.max(0,deadline-now())));
+  }
+  throw Error('确认超时。请先检查管理台登记状态，若未登记请重新运行接入命令。');
+}
+
 async function pair() {
   const nonce = random();
   const code = sha(nonce).slice(0,32);
   const link = origin + '/#pair=' + code;
-  console.log('Confirm this computer in T3 Manager within 10 minutes:\n' + link);
+  console.log('请在 10 分钟内打开链接并确认接入，保持终端运行。\n' + link);
   if (!process.env.SSH_CONNECTION && (win || mac || process.env.DISPLAY || process.env.WAYLAND_DISPLAY)) {
     const opener = win ? 'explorer.exe' : mac ? 'open' : 'xdg-open';
     const browser = spawn(opener,[link],{...quiet,detached:true});
     browser.on('error',()=>{});
     browser.unref();
   }
-  const deadline = Date.now() + 600000;
-  while (Date.now()<deadline) {
-    const r = await fetch(origin + '/api/enrollment/redeem', {
-      method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
-      headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({nonce})
-    });
-    if (r.status===200) return await r.json();
-    if (r.status!==202) throw Error('Pairing refused. Check the assigned device in T3 Manager.');
-    await sleep(3000);
-  }
-  throw Error('Confirmation timed out. Run setup again.');
+  return waitForProfile(nonce);
 }
 
 function tunnelConfig(p,password) {

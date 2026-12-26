@@ -119,3 +119,58 @@ test('a new device asks for the endpoint immediately and never starts login',asy
   assert.equal(next.dir,selected.dir);
   assert.equal(fs.readFileSync(initial,'utf8'),'# keep user settings');
 });
+
+test('retry a dropped connection with one pairing nonce and a bounded delay',async()=>{
+  const nonce=random();
+  const calls=[],delays=[];
+  const replies=[{failure:'curl 56'},{failure:'Node ECONNRESET'},{status:503},
+    {status:202},{status:200,profile:{host:'example.org'}}];
+  const client=id=>async(input,timeout)=>{
+    assert.ok(input===nonce);
+    assert.equal(timeout,10000);
+    calls.push(id);
+    return replies.shift();
+  };
+  const profile=await waitForProfile(nonce,[client(0),client(1)],async ms=>delays.push(ms));
+  assert.equal(profile.host,'example.org');
+  assert.deepEqual(calls,[0,1,0,0,0]);
+  assert.deepEqual(delays,[1500,3000,6000,3000]);
+});
+
+test('do not retry refusal, an incomplete success, or past the deadline',async()=>{
+  const noRetry=async()=>assert.fail('unexpected retry');
+  for (const status of [400,403,409,200,302]) {
+    await assert.rejects(waitForProfile(random(),[()=>({status})],noRetry),
+      status===200 ? /未完整收到/ : new RegExp('HTTP '+status));
+  }
+  let clock=0;
+  const busy=()=>({status:429});
+  await assert.rejects(waitForProfile(random(),[busy,busy],async ms=>{clock+=ms;},()=>clock),/超时/);
+  assert.equal(clock,600000);
+});
+
+test('curl sends the nonce over stdin only, never follows redirects or returns raw errors',()=>{
+  const nonce=random();
+  const success=curlRedeem(nonce,10000,(file,args,options)=>{
+    assert.equal(file,'curl');
+    assert.ok(!args.join(' ').includes(nonce));
+    assert.ok(JSON.parse(options.input).nonce===nonce);
+    assert.ok(args.includes('@-') && args.includes('--http1.1'));
+    assert.ok(!args.includes('-L') && !args.includes('-k'));
+    return {status:0,stdout:'{"host":"demo.example.org"}\n\n200'};
+  });
+  assert.equal(success.profile.host,'demo.example.org');
+  assert.deepEqual(curlRedeem(nonce,10000,()=>({status:56,stderr:nonce,stdout:'\n000'})),{failure:'curl 56'});
+  assert.deepEqual(curlRedeem(nonce,10000,()=>({status:18,stdout:'{\n200'})),{status:200,profile:null});
+  assert.deepEqual(curlRedeem(nonce,10000,()=>({status:0,stdout:'\n202'})),{status:202,profile:null});
+});
+
+test('Node connection errors are reduced to diagnostic codes',async()=>{
+  const originalFetch=global.fetch;
+  try {
+    global.fetch=async()=>{throw Object.assign(new Error('private'),{cause:{code:'ECONNRESET'}});};
+    assert.deepEqual(await nodeRedeem(random(),10000),{failure:'Node ECONNRESET'});
+    global.fetch=async()=>new Response('{',{status:200});
+    assert.deepEqual(await nodeRedeem(random(),10000),{status:200,profile:null});
+  } finally {global.fetch=originalFetch;}
+});
