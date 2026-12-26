@@ -33,7 +33,7 @@ func TestWindowsBootstrap(t *testing.T) {
 	launcher := render(origin, "win.ps1", "1.2.3")
 	// Keep the full nested installer and verify the invitation at the Node boundary.
 	start := strings.Index(original, "\nmain().catch(")
-	end := strings.Index(original, "\n'@\n")
+	end := strings.Index(original, "\n'@")
 	if start < 0 || end <= start {
 		t.Fatal("missing setup source")
 	}
