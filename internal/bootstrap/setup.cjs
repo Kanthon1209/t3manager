@@ -278,6 +278,31 @@ function tunnelConfig(p,password) {
     'customDomains = ["'+p.host+'"]',''
   ].join('\n');
 }
+function workspaceOrigin(text) {
+  const host = text.match(/^customDomains = \["([a-z0-9.-]+)"\]$/m)?.[1];
+  if (!host || !host.split('.').every(label=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))
+    throw Error('无法确认工作区域名，请检查本机接入配置。');
+  return 'https://' + host;
+}
+
+// Keep the pairing credential local to this interactive run. Never relay CLI
+// diagnostics or the complete JSON response to the console or management API.
+function showWorkspacePairing(data, workspace, terminal=process.stdout, execute=run) {
+  if (!terminal.isTTY) throw Error('请在交互式终端中获取 T3 配对码。');
+  try {
+    const result = execute(tools.t3,[
+      'auth','pairing','create','--base-dir',data,'--ttl','5m','--base-url',workspace,'--json'
+    ],{timeout:20000,maxBuffer:65536,stdio:['ignore','pipe','pipe']});
+    const {credential,pairUrl} = JSON.parse(result);
+    if (typeof credential!=='string' || !/^[a-zA-Z0-9_-]{6,128}$/.test(credential) ||
+        pairUrl!==workspace+'/pair#token='+credential) throw Error();
+    terminal.write('请在 5 分钟内打开下方链接，或在 T3 页面输入一次性配对码。请勿转发或截图。\n'+
+      pairUrl+'\nT3 配对码（Token）  '+credential+'\n');
+  } catch {
+    throw Error('隧道已连接，但未能显示 T3 配对码。请在本机重新运行接入命令。');
+  }
+}
+
 async function startTunnel() {
   if (!fs.existsSync(config)) {
     if (!await available(3774)) throw Error('Local status port 3774 is busy.');
@@ -288,6 +313,7 @@ async function startTunnel() {
   const password = text.match(/^webServer\.password = "([a-f0-9]{64})"$/m)?.[1];
   const proxy = text.match(/^name = "([a-z0-9-]+)"$/m)?.[1];
   if (!password || !proxy) throw Error('Unexpected local configuration. Check the existing installation.');
+  const workspace = workspaceOrigin(text);
   run(tools.frpc,['verify','-c',config],quiet);
   service('tunnel',[tools.frpc,'-c',config]);
   await waitUntil(async()=>{
@@ -299,6 +325,7 @@ async function startTunnel() {
       return response.ok && (await response.json()).http?.some(p=>p.name===proxy && p.status==='running');
     } catch { return false; }
   },'Tunnel registration failed. Check network and gateway settings, then repeat setup.');
+  return workspace;
 }
 
 async function main() {
@@ -329,7 +356,8 @@ async function main() {
   service('server',[tools.t3,'serve','--mode','web','--host','127.0.0.1','--port','3773','--base-dir',data,'--no-browser'],selection);
   await waitUntil(t3Ready,'T3 did not report an unauthenticated session on 127.0.0.1:3773.');
   console.log('T3 is ready. Checking the gateway...');
-  await startTunnel();
-  console.log('Connected. T3 and the tunnel are set to start automatically. Workspace access requires separate approval.');
+  const workspace = await startTunnel();
+  console.log('T3 和隧道已连接，已设置自动启动。');
+  showWorkspacePairing(data,workspace);
 }
 main().catch(error=>{console.error(error.message);process.exitCode=1;});

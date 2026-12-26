@@ -110,7 +110,7 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
         {windows && <a href="/win" target="_blank" rel="noreferrer">查看引导脚本</a>}
         <a href={windows?"/install.ps1":"/install.sh"} target="_blank" rel="noreferrer">查看安装脚本</a>
       </div>
-      <p>在{windows?" PowerShell ":"终端"}中粘贴运行，按提示填写模型服务商地址、模型名称和密钥。已有配置可保留。首次接入需打开确认链接。登录电脑后自动启动{windows?"。":"，Linux 服务器可在开机时启动。"}</p>
+      <p>在{windows?" PowerShell ":"终端"}中粘贴运行，按提示填写模型服务商地址、模型名称和密钥。已有配置可保留。首次接入需打开确认链接。连接后，在终端打开 T3 配对链接或复制一次性配对码，5 分钟内有效。登录电脑后自动启动{windows?"。":"，Linux 服务器可在开机时启动。"}</p>
       <p>可重复运行，版本匹配的组件会跳过安装。服务商密钥仅在本机输入和保存。</p>
       <p>{windows?"支持 64 位 Windows 10 / 11。":"支持 Apple 芯片 Mac 和使用 systemd 的 Linux x64 / ARM64。"}</p>
     </div>}

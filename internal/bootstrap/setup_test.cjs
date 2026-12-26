@@ -174,3 +174,46 @@ test('Node connection errors are reduced to diagnostic codes',async()=>{
     assert.deepEqual(await nodeRedeem(random(),10000),{status:200,profile:null});
   } finally {global.fetch=originalFetch;}
 });
+
+test('issue fresh T3 pairing credentials for the saved workspace only in a terminal',()=>{
+  const profile={host:'work.example.org',gateway:'relay.example.org',proxy:'demo',token:random()};
+  const workspace=workspaceOrigin(tunnelConfig(profile,random()));
+  assert.equal(workspace,'https://work.example.org');
+  for (const host of ['bad..example','work.example.org/other','name@other.org','-host.org',''])
+    assert.throws(()=>workspaceOrigin('customDomains = ["'+host+'"]'));
+  const data=path.join(root,'private data');
+  const output=[];
+  const terminal={isTTY:true,write:line=>output.push(line)};
+  let calls=0;
+  const create=(file,args,options)=>{
+    assert.equal(file,tools.t3);
+    assert.deepEqual(args,['auth','pairing','create','--base-dir',data,'--ttl','5m','--base-url',workspace,'--json']);
+    assert.deepEqual(options.stdio,['ignore','pipe','pipe']);
+    const credential='demo-code-'+(++calls);
+    return JSON.stringify({credential,pairUrl:workspace+'/pair#token='+credential,extra:'unrelated'});
+  };
+  assert.throws(()=>showWorkspacePairing(data,workspace,{...terminal,isTTY:false},create),/交互式/);
+  assert.equal(calls,0);
+  for (let i=1;i<=2;i++) {
+    showWorkspacePairing(data,workspace,terminal,create);
+    const text=output[i-1];
+    assert.ok(text.includes(workspace+'/pair#token=demo-code-'+i+'\n'));
+    assert.ok(text.trimEnd().endsWith('demo-code-'+i));
+    assert.ok(!text.includes('unrelated') && !text.includes(profile.token));
+  }
+  assert.equal(calls,2);
+});
+
+test('pairing errors never echo CLI output or display a mismatched link',()=>{
+  const workspace='https://work.example.org';
+  const terminal={isTTY:true,write:()=>{writes++;}};
+  let writes=0;
+  for (const attempt of [
+    ()=>{throw Error('private');},()=>'private',()=>'{}',
+    ()=>JSON.stringify({credential:'private',pairUrl:'https://other.example.org/pair#token=private'}),
+    ()=>JSON.stringify({credential:'private',pairUrl:workspace+'/pair#token=different'}),
+    ()=>JSON.stringify({credential:'private\nvalue',pairUrl:workspace+'/pair#token=private\nvalue'})
+  ]) assert.throws(()=>showWorkspacePairing(root,workspace,terminal,attempt),
+    error=>error.message.includes('隧道已连接') && !error.message.includes('private'));
+  assert.equal(writes,0);
+});
