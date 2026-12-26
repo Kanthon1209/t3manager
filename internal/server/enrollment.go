@@ -1,8 +1,10 @@
 package server
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base32"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,8 +20,7 @@ import (
 	"github.com/Kanthon1209/t3manager/internal/auth"
 )
 
-// Each target has a dedicated FRP instance and a separate, operator-provisioned token.
-// Only the device that proves possession of the local nonce can receive a profile.
+// Only a successful one-time redemption returns the dedicated device profile.
 type Profile struct {
 	Host    string `json:"host"`
 	Gateway string `json:"gateway"`
@@ -30,6 +31,7 @@ type Profile struct {
 var dnsName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 var proxyName = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 var tokenHex = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var invitePattern = regexp.MustCompile(`^[A-Z2-7]{26}$`)
 var codeHex = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 func Profiles(path string) ([]Profile, error) {
@@ -55,9 +57,10 @@ func Profiles(path string) ([]Profile, error) {
 }
 
 type grant struct {
-	name  string
-	code  string
-	until time.Time
+	invited bool
+	name    string
+	code    string
+	until   time.Time
 }
 type enrollment struct {
 	mu      sync.Mutex
@@ -96,13 +99,54 @@ func readJSON(w http.ResponseWriter, r *http.Request, body any) bool {
 }
 
 type target struct {
-	Name      string     `json:"name,omitempty"`
-	RevokedAt *time.Time `json:"revokedAt,omitempty"`
+	InviteUntil *time.Time `json:"inviteUntil,omitempty"`
+	Name        string     `json:"name,omitempty"`
+	RevokedAt   *time.Time `json:"revokedAt,omitempty"`
 	sample
 	LastSeen *time.Time `json:"lastSeen,omitempty"`
 	Host     string     `json:"host"`
 	Claimed  bool       `json:"claimed"`
 	Pending  bool       `json:"pending"`
+}
+
+// Call with the enrollment lock held. Both modes reserve the same names.
+func (e *enrollment) prune(now time.Time) {
+	if e.pending == nil {
+		e.pending = map[string]grant{}
+	}
+	for host, g := range e.pending {
+		if !g.until.After(now) {
+			delete(e.pending, host)
+		}
+	}
+}
+
+func invitationCode(secret string) string {
+	digest := sha256.Sum256([]byte(secret))
+	return "invite:" + hex.EncodeToString(digest[:])
+}
+
+func (s *server) invite(w http.ResponseWriter, r *http.Request) {
+	if !s.admin(w, r) {
+		return
+	}
+	var form struct{ Host, Name string }
+	if !readJSON(w, r, &form) {
+		return
+	}
+	if s.Zone.Prefix(form.Host) == "" {
+		w.WriteHeader(400)
+		return
+	}
+	var raw [16]byte
+	rand.Read(raw[:])
+	secret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw[:])
+	e := &s.enrollment
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := time.Now().UTC()
+	e.prune(now)
+	s.approve(w, r, form.Host, form.Name, invitationCode(secret), secret)
 }
 
 func (s *server) targets(w http.ResponseWriter, r *http.Request) {
@@ -120,22 +164,16 @@ func (s *server) targets(w http.ResponseWriter, r *http.Request) {
 	e := &s.enrollment
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.pending == nil {
-		e.pending = map[string]grant{}
-	}
 	now := time.Now()
-	for host, g := range e.pending {
-		if !g.until.After(now) {
-			delete(e.pending, host)
-			continue
-		}
+	e.prune(now)
+	for _, g := range e.pending {
 		if r.Method == "POST" && g.code == form.Code {
 			w.WriteHeader(409)
 			return
 		}
 	}
 	if r.Method != "GET" && s.Zone.Prefix(form.Host) != "" {
-		s.approve(w, r, form.Host, form.Name, form.Code)
+		s.approve(w, r, form.Host, form.Name, form.Code, "")
 		return
 	}
 	if form.Name != "" {
@@ -198,16 +236,21 @@ func (s *server) targets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) redeem(w http.ResponseWriter, r *http.Request) {
-	var form struct{ Nonce string }
+	var form struct{ Nonce, Invite string }
 	if !readJSON(w, r, &form) {
 		return
 	}
-	if !tokenHex.MatchString(form.Nonce) {
+	var code string
+	switch {
+	case form.Invite == "" && tokenHex.MatchString(form.Nonce):
+		hash := sha256.Sum256([]byte(form.Nonce))
+		code = hex.EncodeToString(hash[:16])
+	case form.Nonce == "" && invitePattern.MatchString(form.Invite):
+		code = invitationCode(form.Invite)
+	default:
 		w.WriteHeader(400)
 		return
 	}
-	hash := sha256.Sum256([]byte(form.Nonce))
-	code := hex.EncodeToString(hash[:16])
 	e := &s.enrollment
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -246,6 +289,10 @@ func (s *server) redeem(w http.ResponseWriter, r *http.Request) {
 			p.Token = s.Zone.Token(host, strconv.FormatInt(id, 10))
 		}
 		respond(w, p)
+		return
+	}
+	if form.Invite != "" {
+		w.WriteHeader(http.StatusGone)
 		return
 	}
 	// Indistinguishable responses for unapproved, cancelled, expired and spent codes.

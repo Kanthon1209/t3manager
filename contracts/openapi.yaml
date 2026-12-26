@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: T3 Manager
-  version: 0.6.0
+  version: 0.7.0
 paths:
   /api/health:
     get:
@@ -95,6 +95,7 @@ paths:
                     revokedAt: {type: string, format: date-time}
                     claimed: {type: boolean}
                     pending: {type: boolean}
+                    inviteUntil: {type: string, format: date-time, description: Expiry of a pending console invitation}
                     connection:
                       type: string
                       enum: [unregistered, online, offline, unavailable, unknown]
@@ -150,6 +151,40 @@ paths:
         '409': {description: Already claimed}
         '415': {description: Expected JSON}
         '503': {description: Service unavailable}
+  /api/enrollment/invite:
+    post:
+      operationId: inviteDevice
+      security: [{session: []}]
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [host, name]
+              additionalProperties: false
+              properties:
+                host: {type: string, format: hostname}
+                name: {type: string, minLength: 1, maxLength: 48}
+      responses:
+        '200':
+          description: One-time invitation for the assigned subdomain. Valid for 15 minutes. Never log this response.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [host, invite, expiresAt]
+                properties:
+                  host: {type: string, format: hostname}
+                  invite: {type: string, pattern: '^[A-Z2-7]{26}$', format: password}
+                  expiresAt: {type: string, format: date-time}
+        '400': {description: Invalid name or subdomain}
+        '401': {description: Session required}
+        '403': {description: Origin rejected}
+        '409': {description: Address in use}
+        '415': {description: Expected JSON}
+        '503': {description: Service unavailable}
   /api/enrollment/revoke:
     post:
       operationId: revokeWorkspace
@@ -184,8 +219,11 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [nonce]
+              oneOf:
+                - required: [nonce]
+                - required: [invite]
               properties:
+                invite: {type: string, pattern: '^[A-Z2-7]{26}$', writeOnly: true}
                 nonce: {type: string, pattern: '^[0-9a-f]{64}$', writeOnly: true}
       responses:
         '200':
@@ -200,7 +238,8 @@ paths:
                   gateway: {type: string, format: hostname}
                   proxy: {type: string}
                   token: {type: string, format: password}
-        '202': {description: No active approval}
+        '202': {description: No active approval for this nonce}
+        '410': {description: Invalid, expired, cancelled or already redeemed invitation}
         '400': {description: Invalid input}
         '403': {description: Origin rejected}
         '409': {description: Already claimed}

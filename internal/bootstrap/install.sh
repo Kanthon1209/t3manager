@@ -2,6 +2,9 @@
 set -eu
 install_t3_manager() {
 umask 077
+# Keep the short-lived invitation out of child processes and download URLs.
+invitation=${T3_INVITE-}
+unset T3_INVITE
 [ "$(id -u)" != 0 ] || { echo "Run as your regular account, without sudo." >&2; exit 1; }
 case "$(uname -s)-$(uname -m)" in
  Linux-x86_64) target=linux-x64; digest=041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463 ;;
@@ -36,9 +39,9 @@ cat > "$stage/setup.cjs" <<'T3_MANAGER_SOURCE'
 /*SETUP*/
 T3_MANAGER_SOURCE
 if [ -t 1 ] && [ -r /dev/tty ]; then
- "$runtime" "$stage/setup.cjs" </dev/tty
+ T3_INVITE="$invitation" "$runtime" "$stage/setup.cjs" </dev/tty
 else
- "$runtime" "$stage/setup.cjs"
+ T3_INVITE="$invitation" "$runtime" "$stage/setup.cjs"
 fi
 }
 install_t3_manager

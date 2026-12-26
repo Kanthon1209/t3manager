@@ -13,6 +13,8 @@ const home = os.homedir();
 const root = path.join(home, '.t3-manager');
 const stage = __dirname;
 const config = path.join(root, 'frpc.toml');
+const invitation = process.env.T3_INVITE || '';
+delete process.env.T3_INVITE;
 const bundle = assets[platform + '-' + arch];
 const exe = win ? '.exe' : '';
 const tools = {};
@@ -184,14 +186,20 @@ async function t3Ready() {
   } catch { return false; }
 }
 
+function redemptionBody(proof) {
+  if (typeof proof==='string' && /^[0-9a-f]{64}$/.test(proof)) return JSON.stringify({nonce:proof});
+  if (typeof proof==='string' && /^[A-Z2-7]{26}$/.test(proof)) return JSON.stringify({invite:proof});
+  throw Error('专属命令不完整，请重新复制。');
+}
+
 // Use the same HTTPS client as the installer on Windows. Never put the nonce
 // on the command line or log the response, which can contain a gateway token.
-function curlRedeem(nonce,timeout,execute=spawnSync) {
+function curlRedeem(proof,timeout,execute=spawnSync) {
   const result=execute('curl'+exe,[
     '-q','-sS','--http1.1','--proto','=https','--max-time',String(timeout/1000),
     '-H','Origin: '+origin,'-H','Content-Type: application/json',
     '--data-binary','@-','--write-out','\\n%{http_code}',origin+'/api/enrollment/redeem'
-  ],{input:JSON.stringify({nonce}),encoding:'utf8',timeout:timeout+1000,windowsHide:true,maxBuffer:65536});
+  ],{input:redemptionBody(proof),encoding:'utf8',timeout:timeout+1000,windowsHide:true,maxBuffer:65536});
   const raw=result.stdout || '';
   const status=Number(raw.slice(-3));
   if (result.status!==0) {
@@ -205,12 +213,12 @@ function parseProfile(body) {
   try { return JSON.parse(body); } catch { return null; }
 }
 
-async function nodeRedeem(nonce,timeout) {
+async function nodeRedeem(proof,timeout) {
   let response;
   try {
     response=await fetch(origin+'/api/enrollment/redeem',{
       method:'POST',redirect:'error',signal:AbortSignal.timeout(timeout),
-      headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({nonce})
+      headers:{Origin:origin,'Content-Type':'application/json'},body:redemptionBody(proof)
     });
     if (response.status===200) return {status:200,profile:parseProfile(await response.text())};
     await response.body?.cancel();
@@ -223,16 +231,19 @@ async function nodeRedeem(nonce,timeout) {
   }
 }
 
-async function waitForProfile(nonce,clients=win ? [curlRedeem,nodeRedeem] : [nodeRedeem,curlRedeem],
+async function waitForProfile(proof,clients=win ? [curlRedeem,nodeRedeem] : [nodeRedeem,curlRedeem],
                               pause=sleep,now=Date.now) {
+  const invited=proof.length===26;
   const deadline=now()+600000;
   let client=0, failures=0;
   while (now()<deadline) {
-    const {status,profile,failure}=await clients[client](nonce,Math.max(1,Math.min(10000,deadline-now())));
+    const {status,profile,failure}=await clients[client](proof,Math.max(1,Math.min(10000,deadline-now())));
     if (status===200) {
       if (!profile) throw Error('接入配置未完整收到，请先在管理台检查设备是否已登记。');
       return profile;
     }
+    if (invited && (status===410 || status===202))
+      throw Error('专属命令已失效或已使用。请在管理台检查设备状态，未登记时重新生成命令。');
     if (status===202) {
       if (failures) console.log('已恢复连接，继续等待确认。');
       failures=0;
@@ -242,15 +253,22 @@ async function waitForProfile(nonce,clients=win ? [curlRedeem,nodeRedeem] : [nod
       if (failure) client=1-client;
       failures++;
       if (failures<=2 || failures%5===0)
-        console.log('连接管理台失败（'+(failure || 'HTTP '+status)+'），正在重试，请保留当前确认链接。');
+        console.log('连接管理台失败（'+(failure || 'HTTP '+status)+'），正在重试。');
     }
     const delay=failures ? Math.min(15000,1500 * 2**Math.min(failures-1,4)) : 3000;
     await pause(Math.min(delay,Math.max(0,deadline-now())));
   }
+  if (invited) throw Error('连接超时，请在管理台检查专属命令是否仍有效。');
   throw Error('确认超时。请先检查管理台登记状态，若未登记请重新运行接入命令。');
 }
 
-async function pair() {
+async function pair(invite='',redeem=waitForProfile) {
+  if (invite) {
+    redemptionBody(invite);
+    if (invite.length!==26) throw Error('请重新复制专属命令。');
+    console.log('正在领取专属接入配置…');
+    return redeem(invite);
+  }
   const nonce = random();
   const code = sha(nonce).slice(0,32);
   const link = origin + '/#pair=' + code;
@@ -261,7 +279,7 @@ async function pair() {
     browser.on('error',()=>{});
     browser.unref();
   }
-  return waitForProfile(nonce);
+  return redeem(nonce);
 }
 
 function tunnelConfig(p,password) {
@@ -306,7 +324,7 @@ function showWorkspacePairing(data, workspace, terminal=process.stdout, execute=
 async function startTunnel() {
   if (!fs.existsSync(config)) {
     if (!await available(3774)) throw Error('Local status port 3774 is busy.');
-    const p=await pair();
+    const p=await pair(invitation);
     atomic(config,tunnelConfig(p,random()));
   }
   const text = fs.readFileSync(config,'utf8');
@@ -332,6 +350,10 @@ async function main() {
   if (!process.stdin.isTTY || !process.stdout.isTTY)
     throw Error('请在交互式终端中运行接入命令。');
   if (!win) process.umask(0o077);
+  if (invitation && fs.existsSync(config))
+    throw Error('这台电脑已有接入配置，未使用专属命令。请用通用命令重新连接。');
+  if (invitation && !/^[A-Z2-7]{26}$/.test(invitation))
+    throw Error('专属命令不完整，请重新复制。');
   const marker = path.join(root,'managed.json');
   const saved = fs.existsSync(marker) ? JSON.parse(fs.readFileSync(marker)) : null;
   if (saved && saved.origin!==origin)

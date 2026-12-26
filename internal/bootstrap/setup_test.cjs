@@ -217,3 +217,23 @@ test('pairing errors never echo CLI output or display a mismatched link',()=>{
     error=>error.message.includes('隧道已连接') && !error.message.includes('private'));
   assert.equal(writes,0);
 });
+
+test('dedicated command redeems through the request body without interactive approval',async()=>{
+  const invite='B'.repeat(26);
+  const profile={host:'desk.pc.example.org'};
+  const result=await pair(invite,async proof=>{
+    assert.deepEqual(JSON.parse(redemptionBody(proof)),{invite});
+    return profile;
+  });
+  assert.deepEqual(result,profile);
+  await assert.rejects(pair('broken'),/不完整/);
+  await assert.rejects(pair(random()),/重新复制/);
+  curlRedeem(invite,10000,(file,args,options)=>{
+    assert.ok(!args.join(' ').includes(invite));
+    assert.deepEqual(JSON.parse(options.input),{invite});
+    return {status:0,stdout:'\n410'};
+  });
+  for (const status of [202,410]) {
+    await assert.rejects(waitForProfile(invite,[()=>({status})],()=>assert.fail('unexpected retry')),/失效/);
+  }
+});

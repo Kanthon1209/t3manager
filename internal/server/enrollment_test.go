@@ -186,3 +186,21 @@ func TestEnrollment(t *testing.T) {
 	s.redeem(w, r)
 	check(w, 202)
 }
+
+func TestExpiredInvitation(t *testing.T) {
+	secret := strings.Repeat("A", 26)
+	host := "test.pc.example.org"
+	s := server{}
+	s.enrollment.pending = map[string]grant{host: {code: invitationCode(secret), invited: true, until: time.Now().Add(-time.Second)}}
+	req := httptest.NewRequest("POST", "/api/enrollment/redeem", strings.NewReader(`{"invite":"`+secret+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.redeem(w, req)
+	if w.Code != http.StatusGone || w.Body.Len() != 0 {
+		t.Fatal("expired invitation was not rejected")
+	}
+	s.enrollment.prune(time.Now())
+	if len(s.enrollment.pending) != 0 {
+		t.Fatal("expired address still reserved")
+	}
+}

@@ -76,6 +76,7 @@ func New(db *sql.DB, opt Options) http.Handler {
 	mux.HandleFunc("GET /api/enrollment", s.targets)
 	mux.HandleFunc("POST /api/enrollment", s.targets)
 	mux.HandleFunc("DELETE /api/enrollment", s.targets)
+	mux.HandleFunc("POST /api/enrollment/invite", s.invite)
 	mux.HandleFunc("POST /api/enrollment/revoke", s.revoke)
 	mux.HandleFunc("POST /api/enrollment/redeem", s.redeem)
 	mux.HandleFunc("GET /api/health", s.health)

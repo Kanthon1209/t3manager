@@ -1,6 +1,7 @@
 """Only for the disposable Compose project in CI. Use real Caddy, frpc and frps."""
 import base64
 import contextlib
+import concurrent.futures
 import hashlib
 import http.client
 import http.server
@@ -32,7 +33,7 @@ def api(method, path, data, expected, admin=True):
         headers["Cookie"] = cookie
     conn.request(method, "/api/" + path, json.dumps(data), headers)
     resp = conn.getresponse()
-    assert resp.status == expected, (method, path, resp.status, expected)
+    assert resp.status in (expected if isinstance(expected, tuple) else (expected,)), (method, path, resp.status, expected)
     if resp.getheader("Set-Cookie"):
         cookie = resp.getheader("Set-Cookie").split(";")[0]
     if method == "GET" and path == "enrollment":
@@ -58,6 +59,36 @@ def register(label):
     api("POST", "enrollment", dict(form, host="unused."+zone), 409)
     assert profile["host"] == profile["gateway"] == host and profile["proxy"] == label
     return profile
+
+
+def invited_device(label):
+    host = label + "." + zone
+    form = {"host": host, "name": label}
+    path = "enrollment/invite"
+    api("POST", path, form, 401, False)
+    api("POST", path, dict(form, host="bad."+host), 400)
+    api("POST", path, dict(form, name=" "), 400)
+    first = api("POST", path, form, 200)
+    assert first["host"] == host
+    items = api("GET", "enrollment", None, 200)
+    row = next(t for t in items if t["host"] == host)
+    assert row["inviteUntil"] == first["expiresAt"] and row["pending"] and not row["claimed"]
+    assert first["invite"] not in json.dumps(items)
+    api("POST", path, form, 409)
+    api("POST", "enrollment", dict(form, code=secrets.token_hex(16)), 409)
+    api("DELETE", "enrollment", {"host":host}, 204)
+    new = api("POST", path, form, 200)
+    api("POST", "enrollment/redeem", {"invite":first["invite"]}, 410, False)
+    proof = {"invite":new["invite"]}
+    api("POST", "enrollment/redeem", dict(proof, nonce=secrets.token_hex(32)), 400, False)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: api("POST","enrollment/redeem",proof,(200,410),False),range(4)))
+    profiles = [value for value in results if value]
+    assert len(profiles) == 1 and profiles[0]["host"] == host
+    api("POST", "enrollment/redeem", proof, 410, False)
+    api("POST", path, form, 409)
+    print("Invitation isolation, cancellation and single redemption verified", flush=True)
+    return profiles[0]
 
 
 class Device(http.server.BaseHTTPRequestHandler):
@@ -148,7 +179,7 @@ def rejected():
 
 def run():
     api("POST", "session", {"username":"admin", "password":Path("admin").read_text().strip()}, 204)
-    a, b = register("office"), register("studio")
+    a, b = register("office"), invited_device("studio")
     assert a["token"] != b["token"]
     ah, bh = a["host"], b["host"]
     items = api("GET", "enrollment", None, 200)

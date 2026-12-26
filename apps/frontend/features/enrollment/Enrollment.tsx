@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import InstallCommands, {expiry, type Invitation} from "./InstallCommands";
 import DeviceForm from "./DeviceForm";
 import Connection, {type Target} from "./Connection";
 import styles from "./enrollment.module.css";
@@ -9,7 +10,8 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
   const [targets, setTargets] = useState<Target[]>([]);
   const [zone, setZone] = useState("");
   const [origin, setOrigin] = useState("");
-  const [windows, setWindows] = useState(false);
+  const [dedicated,setDedicated] = useState(false);
+  const [invitation,setInvitation] = useState<Invitation>();
   const [code, setCode] = useState("");
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState("");
@@ -31,13 +33,13 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
       setStale(false);
       setZone(res.headers.get("X-Workspace-Zone") || "");
       setTargets(list);
+      setInvitation(current=>current && list.some(t=>t.host===current.host && t.inviteUntil===current.expiresAt) ? current : undefined);
       return list;
     } catch {
       if (id === request.current) setStale(true);
     }
   }
   useEffect(()=>{
-    setWindows(/Windows/i.test(navigator.userAgent));
     setOrigin(window.location.origin);
     const readCode = () => {
       const match = /^#pair=([0-9a-f]{32})$/.exec(location.hash);
@@ -78,13 +80,29 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
     };
   },[pending,count,revision]);
 
-  const command = windows
-    ? `curl.exe -qfsS ${origin}/win | iex`
-    : `curl -fsS '${origin}/install.sh' | sh`;
-  async function copy() {
-    try { await navigator.clipboard.writeText(command); setStatus("已复制安装命令"); }
-    catch { setError("请手动复制安装命令"); }
+  async function issue(host: string, name: string) {
+    setBusy(true); setStatus(""); setError("");
+    try {
+      const res = await fetch("/api/enrollment/invite", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({host,name}), signal:AbortSignal.timeout(9000),
+      });
+      if (res.status===401) return onExpired();
+      if (res.status===409) setError("此地址已被占用，请换一个地址。");
+      else if (res.status===400) setError("请检查设备名称和访问地址。");
+      else {
+        if (!res.ok) throw Error();
+        const next: Invitation = await res.json();
+        if (!/^[A-Z2-7]{26}$/.test(next.invite) || next.host!==host) throw Error();
+        setInvitation(next);
+      }
+      await load();
+    } catch {
+      setError("未能获取命令。若地址已在等待接入，请取消后重试。");
+      await load();
+    } finally { setBusy(false); }
   }
+
   async function authorize(host: string, action: "approve" | "cancel" | "revoke", name?: string) {
     const cancel = action==="cancel";
     const revoke = action==="revoke";
@@ -121,7 +139,7 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
     {targets.map(t=><div key={t.host} className={styles.row}>
       {t.revokedAt ? <div><strong>{t.name}</strong><p>{t.host} · 已撤销</p></div> : t.claimed ? <Connection target={t} stale={stale}/> :
         <div><strong>{t.name ? t.name+" · " : ""}{t.host}</strong>
-          <p>{t.pending ? "等待电脑接入 · 5 分钟内有效" : "可接入"}</p>
+          <p>{t.inviteUntil ? "等待领取专属命令 · "+expiry(t.inviteUntil)+" 到期" : t.pending ? "等待电脑接入 · 5 分钟内有效" : "可接入"}</p>
         </div>}
       {t.claimed && t.name && !t.revokedAt && <button className={styles.revoke}
         disabled={busy} onClick={()=>authorize(t.host,"revoke")}>撤销访问</button>}
@@ -131,21 +149,18 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
     </div>)}
     {stale && <p role="alert">无法更新连接状态，稍后自动重试</p>}
     {open && !code && <div className={styles.setup}>
-      <strong>在要接入的电脑上运行</strong>
-      <div className={styles.tabs}>
-        {["Windows","macOS / Linux"].map((label,i)=>
-          <button key={label} aria-pressed={windows===(i===0)}
-            onClick={()=>{setWindows(i===0);setStatus("");setError("");}}>{label}</button>)}
-      </div>
-      <code>{command}</code>
-      <div className={styles.actions}>
-        <button className="primary" onClick={copy}>复制命令</button>
-        {windows && <a href="/win" target="_blank" rel="noreferrer">查看引导脚本</a>}
-        <a href={windows?"/install.ps1":"/install.sh"} target="_blank" rel="noreferrer">查看安装脚本</a>
-      </div>
-      <p>在{windows?" PowerShell ":"终端"}中粘贴运行，按提示填写模型服务商地址、模型名称和密钥。已有配置可保留。首次接入需打开确认链接。连接后，在终端打开 T3 配对链接或复制一次性配对码，5 分钟内有效。登录电脑后自动启动{windows?"。":"，Linux 服务器可在开机时启动。"}</p>
-      <p>可重复运行，版本匹配的组件会跳过安装。服务商密钥仅在本机输入和保存。</p>
-      <p>{windows?"支持 64 位 Windows 10 / 11。":"支持 Apple 芯片 Mac 和使用 systemd 的 Linux x64 / ARM64。"}</p>
+      {zone && <div className={styles.tabs} role="group" aria-label="接入方式">
+        {["通用命令","专属命令"].map((title,i)=>
+          <button key={title} disabled={busy} aria-pressed={dedicated===(i===1)}
+            onClick={()=>{setDedicated(i===1); setStatus("");setError("");}}>{title}</button>)}
+      </div>}
+      {dedicated && zone ? invitation ? <>
+        <InstallCommands key={invitation.expiresAt} origin={origin} invitation={invitation} disabled={stale || busy}/>
+        <button disabled={busy} onClick={()=>setInvitation(undefined)}>为其他电脑生成命令</button>
+      </> : <>
+        <p>先分配地址，再到新电脑执行命令。无需再次确认，15 分钟内有效。</p>
+        <DeviceForm zone={zone} busy={busy || stale} submit={issue} label="生成专属命令"/>
+      </> : <InstallCommands origin={origin} disabled={busy}/>}
     </div>}
     {open && !zone && !stale && !targets.some(t=>!t.claimed&&!t.pending) &&
       <p>暂无空闲入口。重新连接已登记的电脑可直接重跑安装命令。</p>}

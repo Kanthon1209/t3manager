@@ -64,13 +64,17 @@ func (s *server) dynamicTargets(ctx context.Context, list []target, now time.Tim
 	}
 	for host, g := range s.enrollment.pending {
 		if g.name != "" {
-			list = append(list, target{Host: host, Name: g.name, Pending: true, sample: sample{State: "unregistered"}})
+			t := target{Host: host, Name: g.name, Pending: true, sample: sample{State: "unregistered"}}
+			if g.invited {
+				t.InviteUntil = &g.until
+			}
+			list = append(list, t)
 		}
 	}
 	return list, rows.Err()
 }
 
-func (s *server) approve(w http.ResponseWriter, r *http.Request, host, name, code string) {
+func (s *server) approve(w http.ResponseWriter, r *http.Request, host, name, code, secret string) {
 	e := &s.enrollment
 	if r.Method == "DELETE" {
 		if _, ok := e.pending[host]; !ok {
@@ -98,6 +102,12 @@ func (s *server) approve(w http.ResponseWriter, r *http.Request, host, name, cod
 	}
 	if taken {
 		w.WriteHeader(409)
+		return
+	}
+	if secret != "" {
+		until := time.Now().UTC().Add(15 * time.Minute)
+		e.pending[host] = grant{code: code, name: name, until: until, invited: true}
+		respond(w, map[string]any{"host": host, "invite": secret, "expiresAt": until})
 		return
 	}
 	e.pending[host] = grant{code: code, name: name, until: time.Now().Add(5 * time.Minute)}

@@ -43,7 +43,12 @@
 /*SETUP*/
 '@
         [IO.File]::WriteAllText("$stage\setup.cjs", $source)
-        & $runtime "$stage\setup.cjs"
+        $invitation = Get-Variable -Name T3Invite -ValueOnly -ErrorAction SilentlyContinue
+        $previous = $env:T3_INVITE
+        try {
+            $env:T3_INVITE = $invitation
+            & $runtime "$stage\setup.cjs"
+        } finally { $env:T3_INVITE = $previous }
         if ($LASTEXITCODE -ne 0) { throw 'Setup incomplete. Fix the reported step and run the same command again.' }
     } finally { Remove-Item -LiteralPath $stage -Recurse -Force }
 }

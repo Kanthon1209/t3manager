@@ -5,6 +5,7 @@ export type Target = {
   name?: string;
   revokedAt?: string;
   pending: boolean;
+  inviteUntil?: string;
   claimed: boolean;
   connection: "unregistered" | "online" | "offline" | "unavailable" | "unknown";
   checkedAt?: string;

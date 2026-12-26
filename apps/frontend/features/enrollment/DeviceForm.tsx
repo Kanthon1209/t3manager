@@ -3,11 +3,12 @@ import styles from "./enrollment.module.css";
 
 type Props = {
   zone: string;
+  label?: string;
   busy: boolean;
   submit: (host: string, name: string) => void;
 };
 
-export default function DeviceForm({zone, busy, submit}: Props) {
+export default function DeviceForm({zone, busy, submit, label="确认接入"}: Props) {
   const [name, setName] = useState("");
   const [prefix, setPrefix] = useState("");
   const valid = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(prefix) && !prefix.startsWith("xn--");
@@ -27,7 +28,7 @@ export default function DeviceForm({zone, busy, submit}: Props) {
       </span>
     </label>
     <p>{prefix && !valid ? "请使用小写字母、数字或中间的连字符，不以 xn-- 开头。" :
-      "确认后地址将绑定这台电脑，撤销后也不能重复使用。"}</p>
-    <button className="primary" disabled={busy || !valid || !name.trim()}>确认接入</button>
+      "领取后地址将绑定这台电脑，撤销后也不能重复使用。"}</p>
+    <button className="primary" disabled={busy || !valid || !name.trim()}>{label}</button>
   </form>;
 }
