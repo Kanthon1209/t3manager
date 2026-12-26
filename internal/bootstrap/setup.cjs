@@ -174,21 +174,27 @@ function windowsLauncher(node, runner) {
 
 function windowsTask(name, launcher, revision, restart) {
   const action = '//B //NoLogo //E:JScript "'+launcher+'" '+revision;
+  const target = psQuote(path.win32.dirname(launcher))+' '+psQuote(name.split('-').at(-1));
   return [
     "$ErrorActionPreference='Stop'",
+    windowsProcesses,
     '$user=[Security.Principal.WindowsIdentity]::GetCurrent().Name',
     '$name=' + psQuote(name+'-'+os.userInfo().username),
     "$hostPath=Join-Path $env:SystemRoot 'System32\\wscript.exe'",
     '$a=New-ScheduledTaskAction -Execute $hostPath -WorkingDirectory $env:USERPROFILE -Argument ' + psQuote(action),
     '$old=Get-ScheduledTask -TaskPath \'\\\' -TaskName $name -ErrorAction SilentlyContinue',
     '$changed=(!$old -or !$old.Settings.Enabled -or $old.Actions[0].Arguments -cne $a.Arguments -or $old.Actions[0].Execute -ne $a.Execute -or $old.Triggers.Count -ne 2)',
-    'if ($old -and $old.State -eq "Running") { if (!$changed -and '+(restart?'$false':'$true')+') { return }; Stop-ScheduledTask -InputObject $old }',
+    '$running=$old -and $old.State -eq "Running"',
+    'if ($running -and !$changed -and '+(restart?'$false':'$true')+') { return }',
+    'if ($old -and $old.Settings.Enabled) { Disable-ScheduledTask -InputObject $old | Out-Null }',
+    'if ($running) { Stop-ScheduledTask -InputObject $old }',
+    'Stop-T3Workers '+target,
     'if ($changed) { $p=New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited',
     '$login=New-ScheduledTaskTrigger -AtLogOn -User $user',
     '$retry=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)',
     '$s=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew',
     'Register-ScheduledTask -TaskPath \'\\\' -TaskName $name -Action $a -Principal $p -Trigger @($login,$retry) -Settings $s -Force | Out-Null',
-    '}',
+    '} else { Enable-ScheduledTask -InputObject $old | Out-Null }',
     'Start-ScheduledTask -TaskPath \'\\\' -TaskName $name'
   ].join('; ');
 }

@@ -15,30 +15,36 @@ function execute(file,args) {
   return result.stdout.trim();
 }
 
-function windowsCommand(name,action) {
-  const task = (name+'-'+os.userInfo().username).replaceAll("'","''");
+function windowsCommand(name,action,root=__dirname) {
+  const quote = value=>"'"+value.replaceAll("'","''")+"'";
+  const task = quote(name+'-'+os.userInfo().username);
+  const target = quote(root)+' '+quote(name.slice('t3-manager-'.length));
   const script = [
     "$ErrorActionPreference='Stop'",
-    "$task=Get-ScheduledTask -TaskPath '\\' -TaskName '"+task+"'",
-    "if ($task.TaskName -ne '"+task+"') { throw 'Unexpected task' }"
+    fs.readFileSync(path.join(__dirname,'windows-processes.ps1'),'utf8'),
+    "$task=Get-ScheduledTask -TaskPath '\\' -TaskName "+task,
+    "if ($task.TaskName -ne "+task+") { throw 'Unexpected task' }"
   ];
   if (action==='close') script.push(
     '$running=$task.State -eq "Running"',
-    'Disable-ScheduledTask -InputObject $task | Out-Null',
-    'if ($running) { Stop-ScheduledTask -InputObject $task }'
+    'if ($task.State -ne "Disabled") { Disable-ScheduledTask -InputObject $task | Out-Null }',
+    'if ($running) { Stop-ScheduledTask -InputObject $task }',
+    'Stop-T3Workers '+target
   );
   else if (action==='start') script.push(
+    'if ($task.State -ne "Running") { Stop-T3Workers '+target+' }',
     'Enable-ScheduledTask -InputObject $task | Out-Null',
     'if ($task.State -ne "Running") { Start-ScheduledTask -InputObject $task }'
   );
   else if (action==='enabled') script.push('if ($task.Settings.Enabled) { "enabled" }');
-  else script.push('if ($task.State -eq "Running") { "running" }');
+  else script.push('if ($task.State -eq "Running") { "running" } elseif (@(Get-T3Workers '+target+').Count) { "orphan" }');
   return script.join('; ');
 }
 
 function service(name,action,platform=process.platform,run=execute) {
   if (platform==='win32') {
-    return run('powershell.exe',['-NoProfile','-NonInteractive','-Command',windowsCommand(name,action)])==='running';
+    const state=run('powershell.exe',['-NoProfile','-NonInteractive','-Command',windowsCommand(name,action)]);
+    return state==='orphan' ? state : state==='running';
   }
   if (platform==='darwin') {
     const domain='gui/'+process.getuid();
@@ -100,12 +106,14 @@ async function changeServices(action,control,probe) {
   if (failed.length) throw Error(failed.join('、')+' 操作失败，请检查当前账号的后台任务。');
   if (!closing) return;
   // A task being disabled alone does not mean its worker has stopped.
+  let busy;
   for (let i=0;i<6;i++) {
-    const results=await Promise.all(services.map(key=>probe(jobs[key])));
-    if (!results.some(Boolean)) return;
+    busy=await Promise.all(services.map(key=>probe(jobs[key])));
+    if (!busy.some(Boolean)) return;
     await delay(500);
   }
-  throw Error('服务未停止或端口仍被占用，请检查后台任务。');
+  const ports=[3773,3774].filter((_,i)=>busy[i]);
+  throw Error('端口 '+ports.join('、')+' 仍被占用，请检查后台任务和端口所属进程。');
 }
 
 // Use the same pinned HTTPS management origin as installation. Never use an
@@ -251,9 +259,15 @@ async function tm(action,control=service,probe=['reset','logout','restart','clos
     for (const key of services) {
       let running;
       try { running=control('t3-manager-'+key,action); } catch { /* Report the other service too. */ }
+      const label=key==='server'?'T3  ':'隧道  ';
+      if (running==='orphan') {
+        ready=false;
+        log(label+'计划任务已停止，仍有残留进程。请运行 tm close 或 tm reset。');
+        continue;
+      }
       const ok=running && await probe(jobs[key]);
       ready &&= ok;
-      log((key==='server'?'T3  ':'隧道  ')+(ok?(key==='server'?'就绪':'已连接'):running?'运行中，尚未就绪':running===false?'未运行':'状态不可用'));
+      log(label+(ok?(key==='server'?'就绪':'已连接'):running?'运行中，尚未就绪':running===false?'未运行':'状态不可用'));
     }
     return ready ? 0 : 1;
   }

@@ -2,6 +2,7 @@
 function installCLI() {
   const bin=path.join(root,'bin');
   fs.mkdirSync(bin,{recursive:true,mode:0o700});
+  if (win) writeChanged(path.join(root,'windows-processes.ps1'),windowsProcesses);
   writeChanged(path.join(root,'windows-runner.cjs'),windowsRunner);
   writeChanged(path.join(root,'tm.cjs'),tmSource);
   const target=path.join(bin,win?'tm.cmd':'tm');

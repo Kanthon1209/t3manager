@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const {spawn} = require('node:child_process');
+const {spawn,execFileSync} = require('node:child_process');
+const {once} = require('node:events');
 const {supervise,reachable} = require('./windows-runner.cjs');
 
 function fixture(t) {
@@ -59,9 +60,10 @@ test('loopback health requires this proxy, and does not follow redirects',async 
 
 const text=fs.readFileSync(path.join(__dirname,'setup.cjs'),'utf8');
 const psQuote=s=>"'"+s.replaceAll("'","''")+"'";
-const {windowsTask,windowsLauncher}=Function('os','psQuote',
+const windowsProcesses=fs.readFileSync(path.join(__dirname,'windows-processes.ps1'),'utf8');
+const {windowsTask,windowsLauncher}=Function('os','path','psQuote','windowsProcesses',
   text.slice(text.indexOf('function windowsLauncher('),text.indexOf('function windowsService('))+
-  '\nreturn {windowsTask,windowsLauncher};')(os,psQuote);
+  '\nreturn {windowsTask,windowsLauncher};')(os,path,psQuote,windowsProcesses);
 
 test('windowless host waits for the worker and forwards its exit code',t=>{
   const {home}=fixture(t);
@@ -82,9 +84,10 @@ test('windowless host waits for the worker and forwards its exit code',t=>{
   assert.equal(fs.readFileSync(marker,'utf8'),'ok');
 });
 
-test('both scheduled actions migrate from PowerShell and keep their triggers',()=>{
+test('both scheduled actions migrate from PowerShell and keep their triggers',t=>{
+  const {home}=fixture(t);
   for (const service of ['server','tunnel']) {
-    const command=windowsTask('fixture-'+service,"C:\\User's Home\\worker.js",'abc',false);
+    const command=windowsTask('fixture-'+service,path.join(home,"User's worker.js"),'abc',false);
     // Construct real action and trigger objects, intercept all scheduler writes.
     const script=`
       $ErrorActionPreference='Stop'
@@ -93,7 +96,9 @@ test('both scheduled actions migrate from PowerShell and keep their triggers',()
         [pscustomobject]@{Settings=@{Enabled=$true}; State='Running'; Triggers=@(1,2);
           Actions=@(@{Execute='powershell.exe'; Arguments='-WindowStyle Hidden'})}
       }
-      function Stop-ScheduledTask { $global:stopped=$true }
+      function Disable-ScheduledTask { $global:disabled=$true }
+      function Enable-ScheduledTask { throw 'expected new task' }
+      function Stop-ScheduledTask { if (!$disabled) {throw 'recovery enabled'}; $global:stopped=$true }
       function Register-ScheduledTask($Trigger,$Settings,$Action,$Principal) {
         if (!$stopped) {throw 'old task still running'}
         if ($Trigger.Count -ne 2 -or $Trigger[1].Repetition.Interval -ne 'PT1M') {throw 'bad triggers'}
@@ -105,11 +110,12 @@ test('both scheduled actions migrate from PowerShell and keep their triggers',()
       ${command}
       if (!$registered -or !$started) {throw 'incomplete registration'}
     `;
-    require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{stdio:'inherit'});
+    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{stdio:'inherit',windowsHide:true});
   }
 });
 
-test('tm disables recovery before stopping a managed task',()=>{
+test('tm disables recovery before stopping a managed task',t=>{
+  const {home}=fixture(t);
   const {windowsCommand}=require('./tm.cjs');
   for (const name of ['t3-manager-server','t3-manager-tunnel']) {
     const script=String.raw`
@@ -123,10 +129,102 @@ test('tm disables recovery before stopping a managed task',()=>{
       function Stop-ScheduledTask { $global:events+='stop' }
       function Enable-ScheduledTask { $global:events+='enable' }
       function Start-ScheduledTask { $global:events+='start' }
-      ${windowsCommand(name,'close')}
-      ${windowsCommand(name,'start')}
+      ${windowsCommand(name,'close',home)}
+      ${windowsCommand(name,'start',home)}
       if (($events -join ',') -ne 'disable,stop,enable') { throw 'incorrect task transition' }
     `;
-    require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{stdio:'inherit'});
+    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{stdio:'inherit',windowsHide:true});
   }
+});
+
+test('reset reaps disabled, PID-less supervisors and their own workers only',{timeout:45000},async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"tm's 测试 "));
+  const children=[];
+  t.after(async()=>{
+    for (const child of children) {
+      if (child.exitCode!==null || child.signalCode) continue;
+      const done=once(child,'exit');
+      child.kill();
+      await done;
+    }
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:5});
+  });
+  const copy=(name)=>fs.copyFileSync(path.join(__dirname,name),path.join(root,name));
+  for (const name of ['tm.cjs','windows-processes.ps1','windows-runner.cjs']) copy(name);
+  const {tm,service}=require(path.join(root,'tm.cjs'));
+  const config=path.join(root,'frpc.toml');
+  fs.writeFileSync(config,'test configuration');
+  const log=[];
+  // The only real processes touched here live under a disposable profile.
+  // Suppress all task mutations, including on regression.
+  const shim=`
+    function Get-ScheduledTask($TaskName) { [pscustomobject]@{TaskName=$TaskName;State='Disabled'} }
+    function Disable-ScheduledTask { throw 'already disabled' }
+    function Stop-ScheduledTask { throw 'already stopped' }
+    function Enable-ScheduledTask { throw 'unexpected enable' }
+    function Start-ScheduledTask { throw 'unexpected start' }
+  `;
+  const control=(name,action)=>service(name,action,'win32',(file,args)=>{
+    args[args.length-1]=shim+args.at(-1);
+    return execFileSync(file,args,{encoding:'utf8',windowsHide:true,timeout:10000}).trim();
+  });
+  const launch=(file,args)=>{
+    const child=spawn(file,args,{cwd:root,windowsHide:true,stdio:'ignore'});
+    children.push(child);
+    return child;
+  };
+  // A tiny inert executable accepts the production argument layout without
+  // starting an actual server or opening either of the user's ports.
+  const server=path.join(root,'t3-0123456789ab','t3.exe');
+  const tunnel=path.join(root,'frp-0123456789ab-repair-abc123456789','frpc.exe');
+  for(const file of [server,tunnel]) fs.mkdirSync(path.dirname(file));
+  execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+    "Add-Type -OutputAssembly "+psQuote(server)+" -OutputType ConsoleApplication -TypeDefinition 'public class Fixture { public static void Main() { System.Threading.Thread.Sleep(60000); } }'"],{windowsHide:true});
+  fs.copyFileSync(server,tunnel);
+  const node=path.join(root,'node-v22.24.0-win-x64.exe');
+  fs.copyFileSync(process.execPath,node);
+  const loops=[];
+  for (const role of ['server','tunnel']) {
+    const script=path.join(root,'t3-manager-'+role+'.cjs');
+    fs.writeFileSync(script,'setInterval(()=>{},1000)');
+    loops.push(launch(node,[script]));
+    if (role==='server') loops.push(launch(node,[script,'a'.repeat(64)]));
+  }
+  const ours=[
+    ...loops,
+    launch(server,['serve','--mode','web','--host','127.0.0.1','--port','3773','--base-dir',path.join(root,'data'),'--no-browser']),
+    launch(tunnel,['-c',config])
+  ];
+  const other=launch(tunnel,['-c',config+'.other']);
+  // A stale PID must never authorize stopping an unrelated process.
+  fs.writeFileSync(path.join(root,'t3-manager-tunnel.pid'),String(other.pid));
+  const exited=Promise.all(ours.map(child=>once(child,'exit')));
+  assert.equal(await tm('status',control,assert.fail,line=>log.push(line)),1);
+  assert.equal(log.filter(line=>line.includes('残留进程')).length,2);
+  const cancelled=async()=>false;
+  assert.equal(await tm('reset',assert.fail,assert.fail,line=>log.push(line),cancelled),0);
+  assert.ok(ours.every(child=>process.kill(child.pid,0)));
+  assert.equal(fs.readFileSync(config,'utf8'),'test configuration');
+  assert.equal(await tm('reset',control,async()=>false,line=>log.push(line),async()=>true),0);
+  await exited;
+  assert.ok(!fs.existsSync(config));
+  assert.equal(other.exitCode,null);
+  assert.equal(other.signalCode,null);
+  assert.ok(process.kill(other.pid,0));
+  assert.equal(control('t3-manager-server','status'),false);
+  assert.equal(control('t3-manager-tunnel','status'),false);
+});
+
+test('reset retains credentials and reports a conflicting port after task cleanup',async t=>{
+  const {home}=fixture(t);
+  for (const name of ['tm.cjs','windows-runner.cjs'])
+    fs.copyFileSync(path.join(__dirname,name),path.join(home,name));
+  const {tm}=require(path.join(home,'tm.cjs'));
+  const config=path.join(home,'frpc.toml');
+  fs.writeFileSync(config,'fixture');
+  const operations=[];
+  const stop=(name,action)=>operations.push([name,action]);
+  await assert.rejects(tm('reset',stop,async job=>!!job.config,()=>{},async()=>true),/端口 3774 /);
+  assert.deepEqual(operations,[['t3-manager-tunnel','close'],['t3-manager-server','close']]);
+  assert.equal(fs.readFileSync(config,'utf8'),'fixture');
 });
