@@ -40,6 +40,10 @@ def api(method, path, data, expected, admin=True):
         assert resp.getheader("X-Workspace-Zone") == zone
     body = resp.read()
     conn.close()
+    if resp.status == 404:
+        # Removed routes return the standard Go text response.
+        assert resp.getheader("Content-Type", "").startswith("text/plain")
+        return None
     return json.loads(body) if body else None
 
 
