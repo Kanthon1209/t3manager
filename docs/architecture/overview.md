@@ -9,6 +9,7 @@
 | Go 客户端 | apps/agent | 管理本机 frpc，采集心跳和指标，执行已批准的组件更新 |
 | PostgreSQL | internal/store | 管理平台独立数据库和低权限账号 |
 | OpenAPI | contracts | 接口定义及兼容性检查 |
+| 开发与发布 | task、scripts | 本地检查、版本管理、构建包验证、发布及线上验收 |
 | Caddy、FRP | deployments | HTTPS、WSS、域名路由及隧道转发 |
 
 设备客户端为后续规划。首版由 Go 服务提供静态页面和同源接口。管理平台单独构建和发布，可通过 Caddy 与其他应用共享 HTTPS 入口。管理服务不直接接触 Docker 管理套接字或完整 Caddy 配置。

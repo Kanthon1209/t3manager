@@ -11,4 +11,6 @@
 | deployments | Compose 服务和反向代理模板 |
 | scripts | 检查、打包和部署 |
 
+日常检查用 `./task check`，本地完整构建用 `./task full`。兼容升级的 `./task release` 入口及前提见发布手册。
+
 [开发指南](CONTRIBUTING.md) · [发布与回退](docs/operations/release.md) · [产品范围](docs/product/requirements.md) · [架构](docs/architecture/overview.md) · [计划](docs/planning/roadmap.md)

@@ -21,3 +21,5 @@ db_password
 release/
 *.tar.gz
 postgres_password
+
+.npm-cache/

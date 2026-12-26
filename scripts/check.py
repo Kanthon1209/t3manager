@@ -22,4 +22,7 @@ assert set(routes) == operations, "API routes and contract differ"
 for file in Path("docs").rglob("*.md"):
     for link in re.findall(r"\]\(([^):]+)\)", file.read_text()):
         assert (file.parent / link).is_file(), link
-print("Release metadata and routes match", version)
+overview = Path("docs/architecture/overview.md").read_text()
+for entry in ("task", "scripts", "apps/frontend", "cmd/server", "internal", "contracts", "deployments"):
+    assert Path(entry).exists() and entry in overview, f"Missing module or index entry: {entry}"
+print("Release metadata, modules and routes match", version)

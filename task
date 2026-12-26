@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+case ${1:-check} in
+    check|full)
+        python3 scripts/check.py
+        python3 -m unittest discover -s scripts -p 'test_*.py'
+        git diff --check HEAD
+        base=${BASE_REF:-origin/main}
+        if ! git rev-parse --verify -q "$base^{commit}" >/dev/null; then base=HEAD; fi
+        changes=$(git diff --name-only --no-renames "$base"; git ls-files --others --exclude-standard)
+        if [[ ${1:-check} == full || -z $changes ]]; then
+            changes=$'apps/frontend/\ninternal/\nscripts/'
+        fi
+        if grep -Eq '^(scripts/|task$|deployments/|\.github/)' <<< "$changes"; then
+            for file in task scripts/*.sh; do bash -n "$file"; done
+            sh -n deployments/init-role.sh
+            RELEASE_DIR="$PWD/deployments" PUBLIC_ORIGIN=https://console.example.org \
+                docker compose -f deployments/compose.yaml config --quiet
+        fi
+        if grep -Eq '^(apps/frontend/|scripts/web.sh|task$)' <<< "$changes"; then
+            scripts/web.sh "${1:-check}"
+        fi
+        if grep -Eq '^(cmd/|internal/|go\.(mod|sum)$|task$)' <<< "$changes" ||
+           ! git diff --quiet -I '^  version: ' "$base" -- contracts; then
+            unformatted=$(gofmt -l cmd internal)
+            test -z "$unformatted" || { echo "$unformatted"; exit 1; }
+            go vet ./...
+            # Only CI or explicitly isolated runs should supply a disposable database.
+            env -u PGDATABASE go test ./...
+        fi
+        ;;
+    modules:check) python3 scripts/check.py ;;
+    version)
+        case ${2:-} in patch|minor|major) ;; *) echo "Expected patch, minor or major" >&2; exit 2;; esac
+        scripts/web.sh version "$2"
+        version=$(python3 -c 'import json; print(json.load(open("apps/frontend/package.json"))["version"])')
+        sed -i "s/^  version: .*/  version: $version/" contracts/openapi.yaml
+        echo "Add v$version to CHANGELOG.md before committing."
+        ;;
+    release) exec scripts/release.sh ;;
+    *) echo "Usage: ./task {check|full|modules:check|version patch|release}" >&2; exit 2 ;;
+esac
