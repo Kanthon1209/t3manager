@@ -46,3 +46,27 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot 'console.txt') -Value 'ready'
 }
 if ((Test-Path $folder) -or (Test-Path $link)) { throw 'Setup removal incomplete' }
 Write-Host 'Installed, launched, repaired and removed the per-user MSI.'
+
+# Reproduce a normal Explorer installation. The prompt must stay open until
+# the user answers it. Stop at that prompt before any downloads or enrollment.
+function Get-SetupPrompt {
+    Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+        Where-Object { $_.CommandLine -like "*-File *$source*" }
+}
+if (Get-SetupPrompt) { throw 'Unattended installation launched enrollment' }
+$process = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qf /norestart" -PassThru
+try {
+    if (!$process.WaitForExit(40000)) { throw 'Interactive install did not finish' }
+    if ($process.ExitCode) { throw "Interactive install failed with $($process.ExitCode)" }
+    foreach ($n in 1..40) {
+        if (Get-SetupPrompt) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    Start-Sleep -Seconds 2
+    if (!(Get-SetupPrompt)) { throw 'Interactive setup did not open the enrollment prompt' }
+    if (Test-Path "$env:USERPROFILE\.t3-manager") { throw 'Started without user confirmation' }
+    Write-Host 'Interactive MSI opened the enrollment prompt before any downloads.'
+} finally {
+    Get-SetupPrompt | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+    if ($process.HasExited -and !$process.ExitCode) { Invoke-MsiOperation '/x' }
+}
