@@ -65,6 +65,14 @@ const {windowsTask,windowsLauncher}=Function('os','path','psQuote','windowsProce
   text.slice(text.indexOf('function windowsLauncher('),text.indexOf('function windowsService('))+
   '\nreturn {windowsTask,windowsLauncher};')(os,path,psQuote,windowsProcesses);
 
+// Loading ScheduledTasks for New-ScheduledTaskAction can shadow mocks. Rename
+// all scheduler calls and their stubs together so a missing stub fails closed.
+function isolateScheduler(script) {
+  const isolated=script.replace(/\b(\w+)-ScheduledTask\b/gi,'$1-FixtureScheduledTask');
+  assert.doesNotMatch(isolated,/\b(?!New-)\w+-ScheduledTask/i);
+  return isolated;
+}
+
 test('windowless host waits for the worker and forwards its exit code',t=>{
   const {home}=fixture(t);
   const launcher=path.join(home,"User's 后台.js");
@@ -110,7 +118,7 @@ test('both scheduled actions migrate from PowerShell and keep their triggers',t=
       ${command}
       if (!$registered -or !$started) {throw 'incomplete registration'}
     `;
-    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{stdio:'inherit',windowsHide:true});
+    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',isolateScheduler(script)],{stdio:'inherit',windowsHide:true});
   }
 });
 
@@ -133,7 +141,7 @@ test('tm disables recovery before stopping a managed task',t=>{
       ${windowsCommand(name,'start',home)}
       if (($events -join ',') -ne 'disable,stop,enable') { throw 'incorrect task transition' }
     `;
-    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{stdio:'inherit',windowsHide:true});
+    execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',isolateScheduler(script)],{stdio:'inherit',windowsHide:true});
   }
 });
 
@@ -145,6 +153,64 @@ function installedCLI(root) {
     fs.copyFileSync(path.join(__dirname,name),path.join(root,name));
   return require(path.join(root,'tm.cjs'));
 }
+
+test('setup repairs conflicting workers without restarting a healthy task',t=>{
+  const {home}=fixture(t);
+  const command=windowsTask('fixture-server',path.join(home,'worker.js'),'abc',false);
+  const workers=`
+    function Get-T3WorkerState { $workerState }
+    function Stop-T3Workers { $global:events+='cleanup' }
+  `;
+  const script=`
+    $ErrorActionPreference='Stop'
+    function Get-ScheduledTask {
+      [pscustomobject]@{Settings=@{Enabled=$true}; State='Running'; Triggers=@(1,2); Actions=@($a)}
+    }
+    function Disable-ScheduledTask { $global:events+='disable' }
+    function Stop-ScheduledTask { $global:events+='stop' }
+    function Enable-ScheduledTask { $global:events+='enable' }
+    function Start-ScheduledTask { $global:events+='start' }
+    function Register-ScheduledTask { throw 'task did not change' }
+    foreach ($workerState in 'running','conflict') {
+      $global:events=@()
+      & { ${command.replace(windowsProcesses,()=>workers)} }
+      if ($workerState -eq 'running' -and $events.Count) { throw 'healthy task interrupted' }
+      if ($workerState -eq 'conflict' -and ($events -join ',') -ne 'disable,stop,cleanup,enable,start') { throw 'conflicting workers ignored' }
+    }
+  `;
+  execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',isolateScheduler(script)],{stdio:'inherit',windowsHide:true});
+});
+
+test('running tasks must own the listener before tm probes it',async()=>{
+  const {tm,service}=require('./tm.cjs');
+  // Exercise the actual status script with a synthetic process tree and
+  // listener table. Never probe the developer's local services.
+  const control=(name,action)=>service(name,action,'win32',(file,args)=>{
+    const script=args.at(-1);
+    const shim=`
+      function Get-ScheduledTask($TaskName) { [pscustomobject]@{TaskName=$TaskName;State='Running'} }
+      function Get-T3Workers {
+        foreach ($kind in 'supervisor','child') {
+          [pscustomobject]@{Kind=$kind;Process=[Diagnostics.Process]::GetCurrentProcess()}
+        }
+      }
+      function Get-NetTCPConnection($State,$LocalAddress,$LocalPort) {
+        if ($State -ne 'Listen' -or $LocalAddress -ne '127.0.0.1') { throw 'unexpected socket' }
+        if ($LocalPort -eq 3773) { [pscustomobject]@{OwningProcess=$PID} }
+        if ($LocalPort -eq 3774) { [pscustomobject]@{OwningProcess=0} }
+      }
+    `;
+    args[args.length-1]=isolateScheduler(script.replace(windowsProcesses,()=>windowsProcesses+'\n'+shim));
+    return execFileSync(file,args,{encoding:'utf8',windowsHide:true,timeout:10000}).trim();
+  });
+  const log=[],probes=[];
+  assert.equal(await tm('status',control,async job=>{probes.push(job);return true;},line=>log.push(line)),1);
+  assert.deepEqual(probes,[{}]);
+  assert.match(log[0],/T3 +就绪/);
+  assert.match(log[1],/隧道 .*3774.*tm restart/);
+  assert.equal(await tm('status',()=>'pending',assert.fail,line=>log.push(line)),1);
+  assert.ok(log.slice(-2).every(line=>line.includes('尚未就绪')));
+});
 
 test('reset reaps disabled, PID-less supervisors and their own workers only',{timeout:45000},async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"tm's 测试 "));
@@ -164,15 +230,16 @@ test('reset reaps disabled, PID-less supervisors and their own workers only',{ti
   const log=[];
   // The only real processes touched here live under a disposable profile.
   // Suppress all task mutations, including on regression.
+  let state='Running';
   const shim=`
-    function Get-ScheduledTask($TaskName) { [pscustomobject]@{TaskName=$TaskName;State='Disabled'} }
+    function Get-ScheduledTask($TaskName) { [pscustomobject]@{TaskName=$TaskName;State=$taskState} }
     function Disable-ScheduledTask { throw 'already disabled' }
     function Stop-ScheduledTask { throw 'already stopped' }
     function Enable-ScheduledTask { throw 'unexpected enable' }
     function Start-ScheduledTask { throw 'unexpected start' }
   `;
   const control=(name,action)=>service(name,action,'win32',(file,args)=>{
-    args[args.length-1]=shim+args.at(-1);
+    args[args.length-1]=isolateScheduler("$taskState='"+state+"';"+shim+args.at(-1));
     return execFileSync(file,args,{encoding:'utf8',windowsHide:true,timeout:10000}).trim();
   });
   const launch=(file,args)=>{
@@ -197,6 +264,8 @@ test('reset reaps disabled, PID-less supervisors and their own workers only',{ti
     loops.push(launch(node,[script]));
     if (role==='server') loops.push(launch(node,[script,'a'.repeat(64)]));
   }
+  // Two verified supervisors for one task, even without a live child.
+  assert.equal(control('t3-manager-server','status'),'conflict');
   const ours=[
     ...loops,
     launch(server,['serve','--mode','web','--host','127.0.0.1','--port','3773','--base-dir',path.join(root,'data'),'--no-browser']),
@@ -206,6 +275,9 @@ test('reset reaps disabled, PID-less supervisors and their own workers only',{ti
   // A stale PID must never authorize stopping an unrelated process.
   fs.writeFileSync(path.join(root,'t3-manager-tunnel.pid'),String(other.pid));
   const exited=Promise.all(ours.map(child=>once(child,'exit')));
+  // A private worker without the verified supervisor as its parent is stale.
+  assert.equal(control('t3-manager-tunnel','status'),'conflict');
+  state='Disabled';
   assert.equal(await tm('status',control,assert.fail,line=>log.push(line)),1);
   assert.equal(log.filter(line=>line.includes('残留进程')).length,2);
   const cancelled=async()=>false;

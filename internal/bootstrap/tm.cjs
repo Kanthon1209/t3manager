@@ -37,14 +37,14 @@ function windowsCommand(name,action,root=__dirname) {
     'if ($task.State -ne "Running") { Start-ScheduledTask -InputObject $task }'
   );
   else if (action==='enabled') script.push('if ($task.Settings.Enabled) { "enabled" }');
-  else script.push('if ($task.State -eq "Running") { "running" } elseif (@(Get-T3Workers '+target+').Count) { "orphan" }');
+  else script.push('Get-T3WorkerState '+target+' ($task.State -eq "Running")');
   return script.join('; ');
 }
 
 function service(name,action,platform=process.platform,run=execute) {
   if (platform==='win32') {
     const state=run('powershell.exe',['-NoProfile','-NonInteractive','-Command',windowsCommand(name,action)]);
-    return state==='orphan' ? state : state==='running';
+    return ['orphan','conflict','pending'].includes(state) ? state : state==='running';
   }
   if (platform==='darwin') {
     const domain='gui/'+process.getuid();
@@ -271,7 +271,12 @@ async function tm(action,control=service,probe=['reset','logout','restart','clos
         log(label+'计划任务已停止，仍有残留进程。请运行 tm close 或 tm reset。');
         continue;
       }
-      const ok=running && await probe(jobs[key]);
+      if (running==='conflict') {
+        ready=false;
+        log(label+'检测到重复进程或端口 '+(key==='server'?3773:3774)+' 归属异常。请检查占用并运行 tm restart。');
+        continue;
+      }
+      const ok=running===true && await probe(jobs[key]);
       ready &&= ok;
       log(label+(ok?(key==='server'?'就绪':'已连接'):running?'运行中，尚未就绪':running===false?'未运行':'状态不可用'));
     }

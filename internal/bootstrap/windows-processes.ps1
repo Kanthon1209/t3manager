@@ -28,10 +28,12 @@ function Get-T3Workers([string]$Root, [ValidateSet('server','tunnel')]$Role) {
             if ($supervisor) {
                 if ($leaf -ne 'node.exe' -and $exe -notmatch $runtime) { continue }
                 $tail = $runner
+                $kind = 'supervisor'
             } else {
                 if ($leaf -ne $binary) { continue }
                 $parent = $parents[$p.ParentProcessId]
-                if ($exe -notmatch $private -and (!$parent -or $parent -gt $p.CreationDate)) { continue }
+                $kind = if ($parent -and $parent -le $p.CreationDate) { 'child' } else { 'detached' }
+                if ($kind -eq 'detached' -and $exe -notmatch $private) { continue }
                 $tail = $arguments
             }
             if ($p.CommandLine -notmatch ('^"?' + [regex]::Escape($exe) + '"?\s+' + $tail + '$')) { continue }
@@ -48,11 +50,33 @@ function Get-T3Workers([string]$Root, [ValidateSet('server','tunnel')]$Role) {
                 if ($owner.Sid -ne $sid) { continue }
                 if ($supervisor) { $parents[$p.ProcessId] = $p.CreationDate }
                 $matched = $true
-                $process
+                [pscustomobject]@{ Process = $process; Kind = $kind }
             } catch {
                 if (!$process.HasExited) { throw }
             } finally { if (!$matched) { $process.Dispose() } }
         }
+    }
+}
+
+function Get-T3WorkerState([string]$Root, [string]$Role, [bool]$Running) {
+    $workers = @(Get-T3Workers $Root $Role)
+    try {
+        if (!$Running) {
+            if ($workers.Count) { return 'orphan' }
+            return 'stopped'
+        }
+        # A retrying supervisor can coexist with an older, healthy listener.
+        # Only probe the port when exactly one verified child owns it.
+        $supervisors = @($workers | Where-Object Kind -eq 'supervisor')
+        $children = @($workers | Where-Object Kind -eq 'child')
+        if ($supervisors.Count -gt 1 -or $children.Count -gt 1 -or $workers.Kind -contains 'detached') { return 'conflict' }
+        $port = if ($Role -eq 'server') { 3773 } else { 3774 }
+        $listeners = @(Get-NetTCPConnection -State Listen -LocalAddress 127.0.0.1 -LocalPort $port -ErrorAction SilentlyContinue)
+        if (!$listeners.Count) { return 'pending' }
+        if (!$children.Count -or $listeners.Count -ne 1 -or $listeners[0].OwningProcess -ne $children[0].Process.Id) { return 'conflict' }
+        return 'running'
+    } finally {
+        foreach ($worker in $workers) { $worker.Process.Dispose() }
     }
 }
 
@@ -62,14 +86,19 @@ function Stop-T3Workers([string]$Root, [string]$Role) {
     foreach ($attempt in 1..3) {
         $workers = @(Get-T3Workers $Root $Role)
         if (!$workers.Count) { return }
-        if ($attempt -eq 3) { throw 'Managed processes still running' }
-        foreach ($worker in $workers) {
-            try {
-                if (!$worker.HasExited) { $worker.Kill() }
-                if (!$worker.WaitForExit(5000)) { throw 'Managed process did not stop' }
-            } catch {
-                if (!$worker.HasExited) { throw }
-            } finally { $worker.Dispose() }
+        try {
+            if ($attempt -eq 3) { throw 'Managed processes still running' }
+            foreach ($worker in $workers) {
+                $process = $worker.Process
+                try {
+                    if (!$process.HasExited) { $process.Kill() }
+                    if (!$process.WaitForExit(5000)) { throw 'Managed process did not stop' }
+                } catch {
+                    if (!$process.HasExited) { throw }
+                }
+            }
+        } finally {
+            foreach ($worker in $workers) { $worker.Process.Dispose() }
         }
     }
 }

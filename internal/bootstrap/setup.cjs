@@ -185,7 +185,7 @@ function windowsTask(name, launcher, revision, restart) {
     '$old=Get-ScheduledTask -TaskPath \'\\\' -TaskName $name -ErrorAction SilentlyContinue',
     '$changed=(!$old -or !$old.Settings.Enabled -or $old.Actions[0].Arguments -cne $a.Arguments -or $old.Actions[0].Execute -ne $a.Execute -or $old.Triggers.Count -ne 2)',
     '$running=$old -and $old.State -eq "Running"',
-    'if ($running -and !$changed -and '+(restart?'$false':'$true')+') { return }',
+    'if ($running -and !$changed -and '+(restart?'$false':'$true')+' -and (Get-T3WorkerState '+target+' $true) -ne "conflict") { return }',
     'if ($old -and $old.Settings.Enabled) { Disable-ScheduledTask -InputObject $old | Out-Null }',
     'if ($running) { Stop-ScheduledTask -InputObject $old }',
     'Stop-T3Workers '+target,
