@@ -14,45 +14,24 @@ import (
 	"time"
 
 	"github.com/Kanthon1209/t3manager/internal/auth"
+	"github.com/Kanthon1209/t3manager/internal/gateway"
 	"github.com/Kanthon1209/t3manager/internal/store"
 )
 
 const testOrigin = "https://console.example.org"
 
-func fixture() Profile {
-	return Profile{"work.example.org", "gateway.example.org", "work", strings.Repeat("a", 64)}
-}
-
-func TestProfiles(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "profiles.json")
-	for _, tc := range []struct {
-		list []Profile
-		ok   bool
-	}{
-		{[]Profile{fixture()}, true},
-		{[]Profile{fixture(), fixture()}, false},
-		{[]Profile{{"bad host", "test.example.org", "ok", fixture().Token}}, false},
-		{[]Profile{{"test.example.org", "gateway.example.org", "../file", fixture().Token}}, false},
-	} {
-		data, _ := json.Marshal(tc.list)
-		if err := os.WriteFile(file, data, 0600); err != nil {
-			t.Fatal(err)
-		}
-		_, err := Profiles(file)
-		if (err == nil) != tc.ok {
-			t.Fatal("incorrect profile validation")
-		}
-	}
-}
-
 func TestPublicInstallers(t *testing.T) {
-	handler := New(nil, Options{Origin: testOrigin, Profiles: []Profile{fixture()}})
+	handler := New(nil, Options{Origin: testOrigin})
 	for _, path := range []string{"/install.sh", "/install.ps1", "/win"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		body := w.Body.String()
-		if w.Code != 200 || !strings.Contains(body, testOrigin) || strings.Contains(body, "/*SETUP*/") || strings.Contains(body, fixture().Token) || strings.Contains(body, fixture().Gateway) {
-			t.Fatal("invalid public installer")
+		expected := "/api/enrollment/device"
+		if path == "/win" {
+			expected = testOrigin + "/install.ps1"
+		}
+		if w.Code != 200 || !strings.Contains(body, testOrigin) || strings.Contains(body, "/*SETUP*/") || !strings.Contains(body, expected) {
+			t.Fatalf("invalid public installer %s", path)
 		}
 	}
 }
@@ -70,7 +49,7 @@ func TestEnrollment(t *testing.T) {
 	if err = store.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.ExecContext(ctx, "TRUNCATE administrators, sessions, devices"); err != nil {
+	if _, err = db.ExecContext(ctx, "TRUNCATE administrators, sessions, devices, workspace_origins, device_events"); err != nil {
 		t.Fatal(err)
 	}
 	password := []byte("only-for-disposable-test")
@@ -81,7 +60,15 @@ func TestEnrollment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := fixture()
+	key := filepath.Join(t.TempDir(), "fixture")
+	if err = os.WriteFile(key, make([]byte, 32), 0600); err != nil {
+		t.Fatal(err)
+	}
+	zone, err := gateway.Load("example.org", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Profile{Host: "work.example.org", Gateway: "work.example.org", Proxy: "work"}
 	monitor := NewMonitor("ingress")
 	probes := 0
 	monitor.client.Transport = testTransport(func(r *http.Request) (*http.Response, error) {
@@ -91,7 +78,7 @@ func TestEnrollment(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("Faithfully yours, frp."))}, nil
 	})
-	opts := Options{Origin: testOrigin, Profiles: []Profile{p}, Monitor: monitor}
+	opts := Options{Origin: testOrigin, Zone: zone, Monitor: monitor}
 	h := New(db, opts)
 	const path = "/api/enrollment"
 	const redeem = path + "/redeem"
@@ -99,7 +86,7 @@ func TestEnrollment(t *testing.T) {
 	hash := sha256.Sum256([]byte(nonce))
 	code := hex.EncodeToString(hash[:16])
 	proof := "{\"nonce\":\"" + nonce + "\"}"
-	form := "{\"host\":\"" + p.Host + "\",\"code\":\"" + code + "\"}"
+	form := "{\"name\":\"Work\",\"host\":\"" + p.Host + "\",\"code\":\"" + code + "\"}"
 	call := func(method, url, body string, admin bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, url, strings.NewReader(body))
 		req.Header.Set("Origin", testOrigin)
@@ -113,7 +100,7 @@ func TestEnrollment(t *testing.T) {
 	}
 	check := func(w *httptest.ResponseRecorder, want int) {
 		t.Helper()
-		if w.Code != want || strings.Contains(w.Body.String(), p.Token) {
+		if w.Code != want || strings.Contains(w.Body.String(), `"token"`) {
 			t.Fatalf("unexpected response or disclosure: got %d want %d", w.Code, want)
 		}
 	}
@@ -123,19 +110,23 @@ func TestEnrollment(t *testing.T) {
 		w := call("GET", path, "", true)
 		check(w, 200)
 		var ts []target
-		if json.Unmarshal(w.Body.Bytes(), &ts) != nil || len(ts) != 1 || ts[0].State != state || strings.Contains(w.Body.String(), p.Gateway) {
+		if json.Unmarshal(w.Body.Bytes(), &ts) != nil || len(ts) != 1 || ts[0].State != state {
 			t.Fatalf("expected device state %s", state)
 		}
 		return ts[0]
 	}
 	monitor.check(ctx, db, p.Host)
-	if getTarget("unregistered").LastSeen != nil || probes != 0 {
+	if body := call("GET", path, "", true).Body.String(); strings.TrimSpace(body) != "[]" || probes != 0 {
 		t.Fatal("probed unregistered device")
 	}
 	check(call("POST", redeem, "{}", false), 400)
 	check(call("POST", redeem, proof, false), 202)
-	check(call("POST", path, strings.Replace(form, p.Host, "other.example.org", 1), true), 404)
+	check(call("POST", path, strings.Replace(form, p.Host, "old.other.org", 1), true), 400)
+	check(call("POST", path, strings.Replace(form, `"name":"Work",`, "", 1), true), 400)
 	check(call("POST", path, form, true), 204)
+	if !getTarget("unregistered").Pending {
+		t.Fatal("missing pending registration")
+	}
 	check(call("POST", path, form, true), 409)
 	check(call("POST", redeem, strings.ReplaceAll(proof, "1", "2"), false), 202)
 	check(call("DELETE", path, form, false), 401)
@@ -151,7 +142,7 @@ func TestEnrollment(t *testing.T) {
 		r := <-results
 		if r.Code == 200 {
 			var got Profile
-			if json.Unmarshal(r.Body.Bytes(), &got) != nil || got != p {
+			if json.Unmarshal(r.Body.Bytes(), &got) != nil || got.Host != p.Host || got.Gateway != p.Host || got.Proxy != p.Proxy || !tokenHex.MatchString(got.Token) {
 				t.Fatal("wrong configuration")
 			}
 			wins++

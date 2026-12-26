@@ -29,7 +29,7 @@ def verify(origin, release, version):
     if (health.get("status"), health.get("version"), health.get("revision")) != ("ok", version, revision):
         raise ValueError("Incorrect deployed version or revision")
     get("/api/session", 401)
-    if (release / "compose.yaml").is_file() and "/run/enrollment" in (release / "compose.yaml").read_text():
+    if (release / "compose.yaml").is_file() and any(marker in (release / "compose.yaml").read_text() for marker in ("/run/enrollment", "WORKSPACE_ZONE")):
         get("/api/enrollment", 401)
         for suffix in ("sh", "ps1"):
             installer = get("/install." + suffix)

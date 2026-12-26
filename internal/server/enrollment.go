@@ -10,9 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
 	"regexp"
-
 	"strings"
 	"sync"
 	"time"
@@ -28,33 +26,9 @@ type Profile struct {
 	Token   string `json:"token"`
 }
 
-var dnsName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
-var proxyName = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 var tokenHex = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var invitePattern = regexp.MustCompile(`^[A-Z2-7]{26}$`)
 var codeHex = regexp.MustCompile(`^[a-f0-9]{32}$`)
-
-func Profiles(path string) ([]Profile, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var profiles []Profile
-	if err = json.Unmarshal(data, &profiles); err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	for _, p := range profiles {
-		if len(p.Host) > 253 || len(p.Gateway) > 253 || !dnsName.MatchString(p.Host) || !dnsName.MatchString(p.Gateway) || p.Host == p.Gateway || !proxyName.MatchString(p.Proxy) || !tokenHex.MatchString(p.Token) || seen[p.Host] || seen[p.Gateway] || seen[p.Token] {
-			return nil, errors.New("invalid or reused gateway profile")
-		}
-		seen[p.Host], seen[p.Gateway], seen[p.Token] = true, true, true
-	}
-	return profiles, nil
-}
 
 type grant struct {
 	replaceID, revision int64
@@ -192,61 +166,15 @@ func (s *server) targets(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if r.Method != "GET" && s.Zone.Prefix(form.Host) != "" {
+	if r.Method != "GET" {
+		if s.Zone.Prefix(form.Host) == "" {
+			w.WriteHeader(400)
+			return
+		}
 		s.approve(w, r, form.Host, form.Name, form.Code, false)
 		return
 	}
-	if form.Name != "" {
-		w.WriteHeader(400)
-		return
-	}
 	list := []target{}
-	for _, p := range s.Profiles {
-		if r.Method != "GET" && form.Host != p.Host {
-			continue
-		}
-		var lastSeen *time.Time
-		err := s.db.QueryRowContext(r.Context(), "SELECT last_seen FROM devices WHERE name=$1", p.Host).Scan(&lastSeen)
-		claimed := err == nil
-		if !claimed && !errors.Is(err, sql.ErrNoRows) {
-			w.WriteHeader(503)
-			return
-		}
-		now := time.Now()
-		pending := e.pending[p.Host].until.After(now)
-		if r.Method == "GET" {
-			t := target{Host: p.Host, Claimed: claimed, Pending: pending, LastSeen: lastSeen, sample: sample{State: "unregistered"}}
-			if pending {
-				until := e.pending[p.Host].until
-				t.PendingUntil = &until
-			}
-			if claimed {
-				t.sample = s.Monitor.current(p.Host, now)
-			}
-			list = append(list, t)
-			continue
-		}
-		if claimed {
-			w.WriteHeader(409)
-			return
-		}
-		if r.Method == "DELETE" {
-			delete(e.pending, p.Host)
-			w.WriteHeader(204)
-			return
-		}
-		if pending {
-			w.WriteHeader(409)
-			return
-		}
-		e.pending[p.Host] = grant{code: form.Code, until: now.Add(5 * time.Minute)}
-		w.WriteHeader(204)
-		return
-	}
-	if r.Method != "GET" {
-		w.WriteHeader(404)
-		return
-	}
 	if s.Zone != nil {
 		w.Header().Set("X-Workspace-Zone", s.Zone.Domain)
 		var err error
@@ -282,28 +210,12 @@ func (s *server) redeem(w http.ResponseWriter, r *http.Request) {
 		if g.code != code || !g.until.After(time.Now()) {
 			continue
 		}
-		var p Profile
-		if g.name != "" && s.Zone.Prefix(host) != "" {
-			p = Profile{Host: host, Gateway: host, Proxy: s.Zone.Prefix(host)}
-		} else {
-			for _, fixed := range s.Profiles {
-				if fixed.Host == host {
-					p = fixed
-					break
-				}
-			}
-			if p.Host == "" {
-				continue
-			}
+		if !validName(g.name) || s.Zone.Prefix(host) == "" {
+			delete(e.pending, host)
+			continue
 		}
 		digest := sha256.Sum256([]byte(code))
-		var err error
-		if g.name != "" {
-			p, err = s.register(r.Context(), host, g, digest[:])
-		} else {
-			var id int64
-			err = s.db.QueryRowContext(r.Context(), "INSERT INTO devices(name,approval_digest,registered_at) VALUES ($1,$2,now()) ON CONFLICT DO NOTHING RETURNING id", host, digest[:]).Scan(&id)
-		}
+		p, err := s.register(r.Context(), host, g, digest[:])
 		if errors.Is(err, sql.ErrNoRows) {
 			delete(e.pending, host)
 			w.WriteHeader(409)

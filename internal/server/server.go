@@ -25,7 +25,6 @@ type Options struct {
 	Zone                           *gateway.Zone
 	Monitor                        *Monitor
 	Origin, Web, Version, Revision string
-	Profiles                       []Profile
 }
 type server struct {
 	Options
@@ -79,7 +78,6 @@ func New(db *sql.DB, opt Options) http.Handler {
 	mux.HandleFunc("POST /api/enrollment/manage", s.manage)
 	mux.HandleFunc("POST /api/enrollment/device", s.device)
 	mux.HandleFunc("POST /api/enrollment/invite", s.invite)
-	mux.HandleFunc("POST /api/enrollment/revoke", s.revoke)
 	mux.HandleFunc("POST /api/enrollment/redeem", s.redeem)
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/session", s.session)
@@ -177,7 +175,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var count int
-	if err = s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM devices WHERE unbound_at IS NULL").Scan(&count); err != nil {
+	if err = s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM devices WHERE display_name IS NOT NULL AND unbound_at IS NULL").Scan(&count); err != nil {
 		w.WriteHeader(503)
 		return
 	}

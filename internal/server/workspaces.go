@@ -136,32 +136,3 @@ func (s *server) approve(w http.ResponseWriter, r *http.Request, host, name, cod
 	e.pending[host] = grant{code: code, name: name, until: time.Now().Add(5 * time.Minute)}
 	w.WriteHeader(204)
 }
-
-func (s *server) revoke(w http.ResponseWriter, r *http.Request) {
-	if !s.admin(w, r) {
-		return
-	}
-	var form struct{ Host string }
-	if !readJSON(w, r, &form) {
-		return
-	}
-	if s.Zone.Prefix(form.Host) == "" {
-		w.WriteHeader(404)
-		return
-	}
-	// Legacy clients can only target an original, unchanged binding by host.
-	e := &s.enrollment
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	m := mutation{Host: form.Host, Action: "revoke"}
-	err := s.db.QueryRowContext(r.Context(), "SELECT id,revision FROM devices WHERE name=$1 AND address=$1 AND revision=1 AND unbound_at IS NULL", form.Host).Scan(&m.ID, &m.Revision)
-	if errors.Is(err, sql.ErrNoRows) {
-		w.WriteHeader(404)
-		return
-	}
-	if err != nil {
-		w.WriteHeader(503)
-		return
-	}
-	s.applyChange(w, r, m)
-}

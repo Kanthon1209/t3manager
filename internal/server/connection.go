@@ -100,13 +100,13 @@ func (m *Monitor) current(host string, now time.Time) sample {
 
 func (m *Monitor) check(ctx context.Context, db *sql.DB, host string) {
 	var claimed bool
-	if db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM devices WHERE COALESCE(browser_host,name)=$1 AND unbound_at IS NULL AND paused_at IS NULL)", host).Scan(&claimed) != nil || !claimed {
+	if db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM devices WHERE browser_host=$1 AND unbound_at IS NULL AND paused_at IS NULL)", host).Scan(&claimed) != nil || !claimed {
 		return
 	}
 	state := m.probe(ctx, host)
 	now := time.Now().UTC()
 	if state == "online" {
-		if _, err := db.ExecContext(ctx, "UPDATE devices SET last_seen=$1 WHERE COALESCE(browser_host,name)=$2 AND unbound_at IS NULL AND paused_at IS NULL", now, host); err != nil {
+		if _, err := db.ExecContext(ctx, "UPDATE devices SET last_seen=$1 WHERE browser_host=$2 AND unbound_at IS NULL AND paused_at IS NULL", now, host); err != nil {
 			return
 		}
 	}
@@ -115,9 +115,9 @@ func (m *Monitor) check(ctx context.Context, db *sql.DB, host string) {
 	m.mu.Unlock()
 }
 
-// Run samples registered profiles independently of browser activity.
-func (m *Monitor) Run(ctx context.Context, db *sql.DB, profiles []Profile, zone *gateway.Zone) {
-	if m == nil || (len(profiles) == 0 && zone == nil) {
+// Run samples registered workspaces independently of browser activity.
+func (m *Monitor) Run(ctx context.Context, db *sql.DB, zone *gateway.Zone) {
+	if m == nil || zone == nil {
 		return
 	}
 	defer m.client.CloseIdleConnections()
@@ -126,19 +126,17 @@ func (m *Monitor) Run(ctx context.Context, db *sql.DB, profiles []Profile, zone 
 	for {
 		var wg sync.WaitGroup
 		slots := make(chan struct{}, 8)
-		targets := profiles
-		if zone != nil {
-			if rows, err := db.QueryContext(ctx, "SELECT browser_host FROM devices WHERE display_name IS NOT NULL AND unbound_at IS NULL AND paused_at IS NULL"); err == nil {
-				for rows.Next() {
-					var host string
-					if rows.Scan(&host) == nil && zone.Prefix(host) != "" {
-						targets = append(targets, Profile{Host: host})
-					}
+		var targets []string
+		if rows, err := db.QueryContext(ctx, "SELECT browser_host FROM devices WHERE display_name IS NOT NULL AND unbound_at IS NULL AND paused_at IS NULL"); err == nil {
+			for rows.Next() {
+				var host string
+				if rows.Scan(&host) == nil && zone.Prefix(host) != "" {
+					targets = append(targets, host)
 				}
-				rows.Close()
 			}
+			rows.Close()
 		}
-		for _, p := range targets {
+		for _, host := range targets {
 			if ctx.Err() != nil {
 				break
 			}
@@ -147,7 +145,7 @@ func (m *Monitor) Run(ctx context.Context, db *sql.DB, profiles []Profile, zone 
 				defer func() { <-slots }()
 				attempt, cancel := context.WithTimeout(ctx, 6*time.Second)
 				defer cancel()
-				m.check(attempt, db, p.Host)
+				m.check(attempt, db, host)
 			})
 		}
 		wg.Wait()

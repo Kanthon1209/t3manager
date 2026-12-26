@@ -22,6 +22,9 @@ var workspaces string
 //go:embed 003_devices.sql
 var devices string
 
+//go:embed 004_retire_fixed.sql
+var retireFixed string
+
 func Open() (*sql.DB, error) {
 	cfg, err := pgx.ParseConfig("")
 	if err != nil {
@@ -83,6 +86,14 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	}
 	if !applied {
 		if _, err = tx.ExecContext(ctx, devices); err != nil {
+			return err
+		}
+	}
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM pg_constraint WHERE conrelid='devices'::regclass AND conname='devices_fixed_retired')").Scan(&applied); err != nil {
+		return err
+	}
+	if !applied {
+		if _, err = tx.ExecContext(ctx, retireFixed); err != nil {
 			return err
 		}
 	}

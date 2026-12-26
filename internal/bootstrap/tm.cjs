@@ -183,7 +183,8 @@ async function summary(control,probe,log) {
   try {
     const info=await deviceInfo(fs.readFileSync(config,'utf8'),tmOrigin);
     available=!info.revoked && !info.paused;
-    if (info.revoked) log('此设备已解绑。重新运行接入命令可清理旧配置。');
+    if (info.retired) log('旧固定入口已停用。运行 tm logout 清理，或直接运行新版接入命令重新登记。');
+    else if (info.revoked) log('此设备已解绑。重新运行接入命令可清理旧配置。');
     else {
       if (info.id) log('设备  '+info.name+'  #'+info.id);
       log('访问地址  https://'+info.host);
@@ -205,9 +206,11 @@ async function reset(control,probe,log,confirm,logout=false) {
     return 0;
   }
   if (!before.isFile()) throw Error('接入配置不是普通文件，未清除。');
-  const text=logout?fs.readFileSync(config,'utf8'):null;
+  const text=fs.readFileSync(config,'utf8');
+  const retired=retiredProfile(text);
   log('将断开工作区、暂停自启并清除本机隧道凭据。保留工作区数据、T3 配对和 Codex 设置。');
-  log(logout?'同时解除管理台绑定并释放地址，原凭据将失效。':'只清除本机配置，管理台的旧入口仍需单独解绑。');
+  if (retired) log('旧固定入口已停用。本次只清除本机旧配置，不会影响新版设备。');
+  else log(logout?'同时解除管理台绑定并释放地址，原凭据将失效。':'只清除本机配置，管理台的旧入口仍需单独解绑。');
   if (!await confirm(logout?'LOGOUT':'RESET')) {
     log('已取消，未更改接入配置。');
     return 0;
@@ -215,11 +218,11 @@ async function reset(control,probe,log,confirm,logout=false) {
   const unchanged=()=>{
     const current=fs.lstatSync(config,{throwIfNoEntry:false});
     if (!current?.isFile() || current.dev!==before.dev || current.ino!==before.ino || current.mtimeMs!==before.mtimeMs ||
-        (logout && fs.readFileSync(config,'utf8')!==text))
+        fs.readFileSync(config,'utf8')!==text)
       throw Error('接入配置已更改，未清除。请检查是否正在重新接入。');
   };
   unchanged();
-  if (logout) {
+  if (logout && !retired) {
     await deviceInfo(text,tmOrigin,'logout');
     log('管理台已解绑，正在清理本机配置。若停止失败，请排查后运行 tm reset。');
     unchanged();
@@ -227,7 +230,8 @@ async function reset(control,probe,log,confirm,logout=false) {
   await changeServices('close',control,probe);
   unchanged();
   fs.unlinkSync(config);
-  log(logout?'已解除绑定，已清除本机接入配置。':'已清除本机接入配置并暂停自启。旧入口仍需在管理台解绑。');
+  if (retired) log('旧配置已清除，自启已暂停。可以使用新版接入命令。');
+  else log(logout?'已解除绑定，已清除本机接入配置。':'已清除本机接入配置并暂停自启。旧入口仍需在管理台解绑。');
   return 0;
 }
 
@@ -237,6 +241,8 @@ async function tm(action,control=service,probe=['reset','logout','restart','clos
   if (action==='pair') return localPair(probe);
   if (action==='update' || action==='configure') return runInstaller(action);
   if (action==='logout' || action==='reset') return reset(control,probe,log,confirm,action==='logout');
+  if (['start','restart'].includes(action) && fs.existsSync(config) && retiredProfile(fs.readFileSync(config,'utf8')))
+    throw Error('旧固定入口已停用，请运行新版接入命令。');
   if (action==='restart') {
     if (!fs.existsSync(config)) throw Error('请先运行接入命令。');
     await changeServices('close',control,probe);

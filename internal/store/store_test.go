@@ -44,7 +44,13 @@ func TestUpgradeDevices(t *testing.T) {
 	check("SELECT count(*)=2 FROM workspace_origins")
 	check("SELECT address=name AND browser_host=name AND unbound_at IS NULL FROM devices WHERE name='office.test'")
 	check("SELECT unbound_at IS NOT NULL FROM devices WHERE name='old.test'")
-	check("SELECT address IS NULL FROM devices WHERE name='fixed.test'")
+	check("SELECT address IS NULL AND unbound_at IS NOT NULL AND revoked_at IS NOT NULL FROM devices WHERE name='fixed.test'")
+	check("SELECT count(*)=1 FROM device_events WHERE action='retire_fixed'")
+	for _, query := range []string{"INSERT INTO devices(name) VALUES ('fixed2.test')", "UPDATE devices SET unbound_at=NULL WHERE name='fixed.test'"} {
+		if _, err = db.ExecContext(ctx, query); err == nil {
+			t.Fatal("fixed registration allowed")
+		}
+	}
 	exec("UPDATE devices SET paused_at=now() WHERE name='office.test'")
 	check("SELECT revoked_at IS NOT NULL AND unbound_at IS NULL FROM devices WHERE name='office.test'")
 	exec("UPDATE devices SET paused_at=NULL WHERE name='office.test'")

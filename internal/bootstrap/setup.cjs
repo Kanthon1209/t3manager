@@ -365,7 +365,7 @@ async function pair(invite='',redeem=waitForProfile) {
 }
 
 function tunnelConfig(p,password) {
-  if (![p.host,p.gateway].every(v=>/^[a-z0-9.-]+$/.test(v)) ||
+  if (p.host!==p.gateway || !/^[a-z0-9.-]+$/.test(p.host) || p.proxy!==p.host.split('.')[0] ||
       !/^[a-z0-9-]+$/.test(p.proxy) || !/^[a-f0-9]{64}$/.test(p.token)) throw Error('Invalid gateway settings.');
   return [
     'serverAddr = "'+p.gateway+'"','serverPort = 443','loginFailExit = false',
@@ -427,6 +427,8 @@ async function main() {
   if (updating) {
     if (!saved) throw Error('请先运行接入命令。');
     console.log('本机 tm 已更新。服务运行状态保持不变。');
+    if (fs.existsSync(config) && retiredProfile(fs.readFileSync(config,'utf8')))
+      console.log('旧固定入口已停用。运行 tm logout 清理，或直接运行新版接入命令重新登记。');
     return;
   }
   if (configure && !fs.existsSync(config)) throw Error('请先运行接入命令。');
@@ -451,8 +453,10 @@ async function main() {
       return;
     }
     if (binding.revoked) {
-      console.log('设备已经解绑。清除旧凭据后可重新接入，保留工作区数据。');
-      if (configure || fs.readFileSync(config,'utf8')!==text) return;
+      if (configure) throw Error('请先运行新版接入命令重新登记设备。');
+      console.log(binding.retired ? '检测到已停用的旧固定入口。输入 RESET 后将清除旧隧道配置并继续新版接入。' :
+        '设备已经解绑。清除旧凭据后可重新接入，保留工作区数据。');
+      if (fs.readFileSync(config,'utf8')!==text) throw Error('接入配置已更改，请重试。');
       const {tm}=require(path.join(root,'tm.cjs'));
       await tm('reset');
       if (fs.existsSync(config)) return;

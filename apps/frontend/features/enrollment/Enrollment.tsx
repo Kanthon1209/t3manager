@@ -117,7 +117,6 @@ export default function Enrollment({onExpired}: {onExpired: () => void}) {
   let prefix=base;
   for (let n=2; taken(prefix); n++) prefix=base.slice(0,26)+"-"+n;
   const invitation = invites.find(item => item.host === panel?.host);
-  const available = targets.filter(t => !t.claimed && !t.pending && !t.revokedAt);
   const view = panel?.view;
   const disabled = busy || stale;
   const retry = <div className={styles.warning} role="alert">
@@ -151,7 +150,7 @@ export default function Enrollment({onExpired}: {onExpired: () => void}) {
       {view === "setup" && <>
         <p>在电脑上运行一次。新电脑会请求确认，已绑定电脑自动更新并重连。</p>
         <InstallCommands disabled={busy}/>
-        {updated && !zone && !available.length && <p>暂无空闲入口，仅可重连已登记电脑。</p>}
+        {updated && !zone && <p>工作区域名尚未配置，暂时无法接入。</p>}
         {zone && <button className={styles.advanced} disabled={disabled} onClick={() => show("invite")}>快速邀请 · 预先指定名称和地址</button>}
       </>}
       {view === "invite" && zone && <>
@@ -162,12 +161,7 @@ export default function Enrollment({onExpired}: {onExpired: () => void}) {
         <p>{panel.system && panel.system+" · "}请核对电脑终端里的编号。设备名称由电脑提供，可在下方修改。</p>
         <code className={styles.command}>{panel.code}</code>
         {zone && <DeviceForm key={panel.code} initialName={panel.computer || "我的电脑"} initialPrefix={prefix} zone={zone} busy={disabled} submit={(host, name) => submit("approve", host, name)}/>}
-        {available.length > 0 && <div className={styles.fixed}>
-          <strong>{zone ? "或使用已有地址" : "选择接入地址"}</strong>
-          {available.map(t => <button key={t.host} className="secondary" disabled={disabled}
-            onClick={() => submit("approve", t.host)}>确认接入 {t.host}</button>)}
-        </div>}
-        {updated && !zone && !available.length && <p>暂无空闲入口。</p>}
+        {updated && !zone && <p>工作区域名尚未配置，暂时无法接入。</p>}
         <button disabled={busy} onClick={() => setPanel(undefined)}>放弃本次接入</button>
       </>}
       {view === "command" && (invitation && !stale ?

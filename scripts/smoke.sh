@@ -41,6 +41,7 @@ test "$(compose exec -T database psql -U postgres -d manager -Atc "SELECT rolsup
 
 # Reproduce the previous core schema before upgrading. Keep a legacy device.
 compose exec -T database psql -v ON_ERROR_STOP=1 -U postgres -d manager <<'SQL'
+ALTER TABLE devices DROP CONSTRAINT devices_fixed_retired;
 DROP TRIGGER legacy_access ON devices;
 DROP FUNCTION sync_legacy_access();
 DROP TABLE device_events, workspace_origins;
@@ -51,7 +52,7 @@ SQL
 database=$(compose ps -q database)
 test -n "$database"
 "$root/scripts/deploy.sh" "$dir/next"
-test "$(compose exec -T database psql -U postgres -d manager -Atc "SELECT count(*) FROM devices WHERE display_name IS NULL AND revoked_at IS NULL")" = 1
+test "$(compose exec -T database psql -U postgres -d manager -Atc "SELECT count(*) FROM devices WHERE display_name IS NULL AND revoked_at IS NOT NULL AND unbound_at IS NOT NULL")" = 1
 test "$(readlink current)" = "$dir/next"
 test "$(compose ps -q database)" = "$database"
 compose exec -T console wget -qO /dev/null http://127.0.0.1:8080/

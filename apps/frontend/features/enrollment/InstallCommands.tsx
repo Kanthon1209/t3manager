@@ -85,9 +85,9 @@ export default function InstallCommands({invitation, disabled}: Props) {
       <li>在目标电脑的{windows ? " PowerShell " : "终端"}运行命令，首次配置模型服务商，已接入的电脑会保留设置。</li>
       <li>{invitation ? "电脑会自动接入，无需回到管理台确认。" :
         "新电脑请打开终端里的链接，核对编号并确认接入。已登记的电脑可直接重连。"}</li>
-      <li>新电脑连接后，请在 5 分钟内使用终端里的 T3 链接或配对码打开工作区。</li>
+      <li>首次连接后，5 分钟内使用终端里的 T3 配对码。需要新配对码时运行 tm pair。</li>
     </ol>
-    <p>在终端运行 tm 查看设备，tm pair 获取配对码，tm help 查看全部命令。</p>
+    <p>在终端运行 tm 查看设备，tm help 查看全部命令。</p>
     {invitation && <p>请在未绑定的电脑上运行。已绑定电脑可在设备详情直接改址，或用 tm logout 解除原绑定。</p>}
     <details className={styles.help}>
       <summary>系统要求与安装脚本</summary>

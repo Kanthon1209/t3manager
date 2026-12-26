@@ -6,14 +6,13 @@ import styles from "./devices.module.css";
 
 const labels = {
   online: "在线", offline: "离线", unavailable: "工作区不可用", unknown: "状态未知",
-  paused: "已暂停", revoked: "已解绑", pending: "待接入", available: "可接入",
+  paused: "已暂停", revoked: "已解绑", pending: "待接入",
 };
 
 function stateOf(t: Target, stale: boolean): keyof typeof labels {
   if (t.revokedAt) return "revoked";
   if (t.pausedAt) return "paused";
   if (t.pending) return "pending";
-  if (!t.claimed) return "available";
   return stale || !t.connection || t.connection === "unregistered" ? "unknown" : t.connection;
 }
 
@@ -29,7 +28,6 @@ function activity(t: Target, state: keyof typeof labels) {
   if (t.transfer) return "等待新电脑接入";
   if (t.inviteUntil) return expiry(t.inviteUntil) + " 前领取";
   if (t.pending) return "等待电脑领取配置";
-  if (!t.claimed) return "等待分配";
   if (state === "online") return t.checkedAt ? timestamp(t.checkedAt) + " 检查" : "连接正常";
   if (t.lastSeen) return timestamp(t.lastSeen) + " 在线";
   return state === "offline" ? "隧道未连接" : "暂无在线记录";
@@ -96,7 +94,6 @@ export default function DeviceList({targets, stale, invites, open}: Props) {
                   进入工作区<Icon name="external"/>
                 </a>}
                 {command && !t.transfer && <button disabled={stale} onClick={() => open("command", t.host)}>查看命令</button>}
-                {state === "available" && <button onClick={() => open("setup", t.host)}>接入电脑</button>}
                 <button className={styles.more} title="设备详情" aria-label={`查看 ${t.name || t.host} 的详情`}
                   onClick={() => open("details", t.host, t)}><Icon name="more"/></button>
               </div>

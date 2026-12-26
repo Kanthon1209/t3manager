@@ -245,8 +245,9 @@ def run():
             assert part
             data += part
         assert b" 101 " in data
-        api("POST","enrollment/revoke",{"host":ah},401,False)
-        api("POST","enrollment/revoke",{"host":ah},204)
+        api("POST","enrollment/manage",{"host":ah,"action":"revoke"},401,False)
+        api("POST","enrollment/revoke",{"host":ah},404)
+        manage(ah, "revoke")
         stream.settimeout(8)
         with contextlib.suppress(ConnectionResetError):
             assert not stream.recv(1)

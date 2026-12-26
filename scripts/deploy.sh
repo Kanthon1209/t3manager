@@ -13,7 +13,6 @@ compose() {
 }
 compose config --quiet </dev/null
 if [[ ! -d relay ]]; then mkdir -m 755 relay; fi
-if [[ ! -d enrollment ]]; then mkdir -m 755 enrollment; fi
 # The release-specific init script mount changes path even when its content is identical.
 database_flags=()
 # Compare both database definitions using the same release path. A console-only

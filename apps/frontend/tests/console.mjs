@@ -16,7 +16,7 @@ try {
   let unavailable = false;
   const devices = [
     {id: 12, revision: 1, host: "desk." + zone, name: "办公电脑", claimed: true, connection: "online"},
-    {host: "fixed.example.org", claimed: true, connection: "offline"},
+    {id: 14, revision: 1, name: "笔记本", host: "laptop." + zone, claimed: true, connection: "offline"},
     {id: 13, revision: 1, host: "old." + zone, name: "旧电脑", claimed: true, revokedAt: new Date().toISOString()},
   ];
   const code = "abcdef12".repeat(4);
@@ -106,7 +106,7 @@ try {
   assert.deepEqual(approved, {host: "new." + zone, name: "新电脑", code});
   await page.getByRole("link", {name: "进入工作区"}).waitFor();
   assert.equal(await rows.count(), 2);
-  await page.getByRole("searchbox").fill("FIXED.");
+  await page.getByRole("searchbox").fill("LAPTOP.");
   assert.equal(await rows.count(), 1);
   await page.getByRole("searchbox").clear();
   await page.getByRole("button", {name: /^已解绑/}).click();

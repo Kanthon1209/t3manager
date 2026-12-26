@@ -32,15 +32,15 @@
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
 }
-.dialog[open], .form, .fixed { display: flex; flex-direction: column; gap: 18px; }
+.dialog[open], .form { display: flex; flex-direction: column; gap: 18px; }
 .dialog > * { flex-shrink: 0; }
 .dialog::backdrop { background: #17181c60; }
 .dialog .warning { margin: 0; }
 .top h2 { outline: none; margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.03em; }
 .top .icon { margin-right: -6px; color: var(--muted); }
 .dialog p { line-height: 1.7; }
-.dialog > button, .form button, .fixed button, .tabs button, .systems button { min-height: 42px; font-size: 14px; }
-.dialog > button, .form button, .fixed button { flex-shrink: 0; }
+.dialog > button, .form button, .tabs button, .systems button { min-height: 42px; font-size: 14px; }
+.dialog > button, .form button { flex-shrink: 0; }
 .dialog > button:not([class]) { color: var(--muted); }
 .tabs { gap: 4px; border-radius: 12px; background: var(--soft); padding: 4px; }
 .tabs button { flex: 1; color: var(--muted); min-height: 36px; }
@@ -78,8 +78,6 @@
 .address input { flex: 1; border-radius: inherit; }
 .address span { max-width: 65%; padding: 8px 12px 8px 0; color: var(--muted); font-weight: 400; }
 .form p { font-size: 13px; margin-top: -8px; }
-.fixed { padding-top: 16px; gap: 10px; border-top: 1px solid var(--line); font-size: 14px; }
-.fixed button { white-space: normal; }
 .destructive { color: #b42318; }
 .destructive:enabled:hover { background: #fff1ef; }
 

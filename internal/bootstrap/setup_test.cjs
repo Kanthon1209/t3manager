@@ -176,7 +176,7 @@ test('Node connection errors are reduced to diagnostic codes',async()=>{
 });
 
 test('issue fresh T3 pairing credentials for the saved workspace only in a terminal',()=>{
-  const profile={host:'work.example.org',gateway:'relay.example.org',proxy:'demo',token:random()};
+  const profile={host:'work.example.org',gateway:'work.example.org',proxy:'work',token:random()};
   const workspace=workspaceOrigin(tunnelConfig(profile,random()));
   assert.equal(workspace,'https://work.example.org');
   for (const host of ['bad..example','work.example.org/other','name@other.org','-host.org',''])
@@ -399,7 +399,7 @@ test('tm distinguishes service controls, binding status and confirmed logout',as
     assert.ok(!JSON.stringify([output,requests]).includes(token));
     assert.ok(!output.join('').includes(JSON.parse(requests[0].options.body).proof));
     await assert.rejects(deviceInfo(text,origin,'status',async()=>Response.json({...info,workspace:'desk.other.example.org'})),/不完整/);
-    await assert.rejects(deviceInfo(text.replace(host,'relay.example.org'),origin,'logout'),/固定入口/);
+    await assert.rejects(deviceInfo(text.replace(host,'relay.example.org'),origin,'logout'),/不匹配/);
     const fallback=curlDevice(origin+'/api/enrollment/device',origin,'private',(file,args,opts)=>{
       assert.equal(opts.input,'private');
       assert.ok(!args.join('').includes('private'));
@@ -444,4 +444,40 @@ test('tm updates only from its management origin and never passes invitations',a
       else delete stream.isTTY;
     });
   }
+});
+
+test('retired fixed profiles can be cleaned locally without contacting either gateway',async()=>{
+  installCLI();
+  const {tm}=require(path.join(root,'tm.cjs'));
+  const host='work.example.org',gateway='relay.example.org',token=random();
+  const profile={host,gateway:host,proxy:'work',token};
+  assert.throws(()=>tunnelConfig({...profile,gateway},random()),/Invalid gateway/);
+  const old=tunnelConfig(profile,random()).replaceAll('= "'+host+'"','= "'+gateway+'"');
+  assert.equal(retiredProfile(old),true);
+  assert.deepEqual(await deviceInfo(old,origin,'status',assert.fail),{revoked:true,retired:true});
+  const calls=[],output=[];
+  const control=(name,action)=>calls.push([name,action]);
+  const log=value=>output.push(value);
+  const stopped=async()=>false;
+  const originalFetch=global.fetch;
+  global.fetch=async()=>{calls.push('unexpected request');throw Error();};
+  try {
+    for (const action of ['logout','reset']) {
+      atomic(config,old);
+      const yes=async word=>{assert.equal(word,action==='logout'?'LOGOUT':'RESET');return true;};
+      for (const command of ['start','restart'])
+        await assert.rejects(tm(command,control,stopped,log),/已停用/);
+      await tm(action,control,stopped,log,async()=>false);
+      assert.equal(fs.readFileSync(config,'utf8'),old);
+      assert.deepEqual(calls,[]);
+      await assert.rejects(tm(action,()=>{throw Error();},stopped,log,yes),/操作失败/);
+      assert.equal(fs.readFileSync(config,'utf8'),old);
+      await tm(action,control,stopped,log,yes);
+      assert.equal(fs.existsSync(config),false);
+      assert.deepEqual(calls.splice(0),[['t3-manager-tunnel','close'],['t3-manager-server','close']]);
+    }
+    assert.ok(!output.join('').includes(token));
+    assert.doesNotMatch(output.join(''),/需联系管理员|仍需|管理台已解绑/);
+    assert.equal(fs.readFileSync(path.join(root,'managed.json'),'utf8'),'keep');
+  } finally {global.fetch=originalFetch;}
 });

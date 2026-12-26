@@ -23,17 +23,23 @@ function showWorkspacePairing(data, workspace, terminal=process.stdout, execute=
   }
 }
 
-// Shared by the interactive installer and tm. Fixed slots have a separate
-// gateway and remain under operator control.
+// Only the retired installer issued separate WSS and workspace names.
+// A mismatched serverAddr alone may be a damaged current configuration.
+function retiredProfile(text) {
+  const gateway=text.match(/^serverAddr = "([a-z0-9.-]+)"$/m)?.[1];
+  const host=text.match(/^customDomains = \["([a-z0-9.-]+)"\]$/m)?.[1];
+  return !!(gateway && host && host!==gateway &&
+    text.match(/^transport\.tls\.serverName = "([a-z0-9.-]+)"$/m)?.[1]===gateway &&
+    /^auth\.token = "[a-f0-9]{64}"$/m.test(text) &&
+    /^serverPort = 443$/m.test(text) && /^localPort = 3773$/m.test(text));
+}
+
 async function deviceInfo(text,origin,action='status',request=fetch) {
   const host=workspaceOrigin(text).slice(8);
   const gateway=text.match(/^serverAddr = "([a-z0-9.-]+)"$/m)?.[1];
   const token=text.match(/^auth\.token = "([a-f0-9]{64})"$/m)?.[1];
-  if (!gateway || !token) throw Error('隧道配置不完整。');
-  if (host!==gateway) {
-    if (action!=='status') throw Error('固定入口需联系管理员停用。');
-    return {host,workspace:host,fixed:true};
-  }
+  if (retiredProfile(text)) return {revoked:true,retired:true};
+  if (gateway!==host || !token) throw Error('隧道配置不完整或不匹配。');
   const proof=require('node:crypto').createHmac('sha256',token).update('tm/v1/'+action+'/'+host).digest('hex');
   const url=origin+'/api/enrollment/device';
   const body=JSON.stringify({host,action,proof});
