@@ -9,7 +9,7 @@ const labels = {
   revoked: "已撤销", pending: "待接入", available: "可接入",
 };
 
-function stateOf(t: Target, stale: boolean) {
+function stateOf(t: Target, stale: boolean): keyof typeof labels {
   if (t.revokedAt) return "revoked";
   if (t.pending) return "pending";
   if (!t.claimed) return "available";
