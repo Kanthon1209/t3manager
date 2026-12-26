@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="T3 Manager Setup" Language="1033" Version="$(var.Version)"
+           Manufacturer="T3 Manager" UpgradeCode="15823C4A-247F-478C-A022-7F73A87929CA">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" />
+    <MajorUpgrade DowngradeErrorMessage="A newer T3 Manager Setup is already installed." />
+    <Media Id="1" Cabinet="setup.cab" EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLDIR" Name="T3 Manager Setup">
+          <Component Id="SetupFiles" Guid="9892ACF7-6965-457B-8703-18676E174956">
+            <File Id="Launcher" Source="T3Manager.exe" />
+            <File Id="Connect" Source="connect.ps1" />
+            <RegistryValue Root="HKCU" Key="Software\T3Manager\Setup" Name="Version"
+                           Type="string" Value="[ProductVersion]" KeyPath="yes" />
+            <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="T3 Manager Setup"
+                      Target="[#Launcher]" WorkingDirectory="INSTALLDIR" />
+            <RemoveFolder Id="RemoveSetup" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+    <Feature Id="Setup" Title="T3 Manager Setup" Level="1">
+      <ComponentRef Id="SetupFiles" />
+    </Feature>
+  </Product>
+</Wix>

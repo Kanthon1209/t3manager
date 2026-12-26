@@ -1,0 +1,48 @@
+# Only for a disposable Windows CI runner with a synthetic console origin.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Use the Windows MSI CI job.' }
+$msi = (Get-Item 'dist\*.msi').FullName
+$folder = Join-Path $env:LOCALAPPDATA 'T3 Manager Setup'
+$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'T3 Manager Setup.lnk'
+if ((Test-Path $folder) -or (Test-Path $link)) { throw 'Setup already present' }
+function Invoke-MsiOperation($mode) {
+    $log = Join-Path $env:RUNNER_TEMP 'tm-msi.log'
+    $p = Start-Process msiexec.exe -ArgumentList "$mode `"$msi`" /qn /norestart /l*v `"$log`"" -PassThru -Wait
+    if ($p.ExitCode) {
+        Select-String -Path $log -Pattern 'Error [0-9]+|Return value 3' | Select-Object -Last 8
+        throw "msiexec $mode failed with $($p.ExitCode)"
+    }
+}
+Invoke-MsiOperation '/i'
+try {
+    $exe = Join-Path $folder 'T3Manager.exe'
+    $source = Join-Path $folder 'connect.ps1'
+    if (!(Test-Path $exe) -or !(Test-Path $link)) { throw 'Missing launcher or shortcut' }
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+    if ($shortcut.TargetPath -ne $exe) { throw 'Incorrect Start menu target' }
+    $script = Get-Content -Raw -LiteralPath $source
+    [void][scriptblock]::Create($script)
+    if (!$script.Contains('https://console.example.org') -or !$script.Contains('T3 Manager Setup') -or $script.Contains('/*SETUP*/')) {
+        throw 'Missing rendered installer'
+    }
+    # Exercise native PowerShell startup with no network, credentials or registration.
+    $result = Join-Path $folder 'console.txt'
+    Set-Content -LiteralPath $source -Encoding UTF8 -Value @'
+$ErrorActionPreference = 'Stop'
+if (![Environment]::Is64BitProcess -or [Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { exit 1 }
+Set-Content -LiteralPath (Join-Path $PSScriptRoot 'console.txt') -Value 'ready'
+'@
+    Start-Process -FilePath $link
+    foreach ($n in 1..60) {
+        if (Test-Path $result) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    if ((Get-Content $result) -ne 'ready') { throw 'Interactive launcher did not start' }
+    Remove-Item $result, $source
+    Invoke-MsiOperation '/fa'
+    if ((Get-Content -Raw $source) -cne $script) { throw 'Repair failed' }
+} finally {
+    Invoke-MsiOperation '/x'
+}
+if ((Test-Path $folder) -or (Test-Path $link)) { throw 'Setup removal incomplete' }
+Write-Host 'Installed, launched, repaired and removed the per-user MSI.'
