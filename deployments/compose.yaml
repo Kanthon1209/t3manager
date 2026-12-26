@@ -61,5 +61,5 @@ networks:
   database:
     internal: true
   ingress:
-    name: t3-manager-ingress
+    name: ${CONSOLE_NETWORK:-t3-manager-ingress}
     internal: true

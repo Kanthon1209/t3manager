@@ -10,9 +10,9 @@ flock -n 9
 compose() {
     docker compose --project-directory "$PWD" -f "$RELEASE_DIR/compose.yaml" "$@"
 }
-compose config --quiet
-compose up --wait -d database
-compose run --rm -T --no-deps console /app/server migrate
+compose config --quiet </dev/null
+compose up --wait -d database </dev/null
+compose run --rm -T --no-deps console /app/server migrate </dev/null
 if [[ ${2-} == --bootstrap ]]; then
     compose run --rm -T --no-deps console /app/server init-admin
 fi
