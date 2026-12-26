@@ -68,6 +68,7 @@ func New(db *sql.DB, opt Options) http.Handler {
 	s := &server{Options: opt, db: db}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /install.sh", bootstrap.Installer(opt.Origin, "install.sh"))
+	mux.HandleFunc("GET /win", bootstrap.Installer(opt.Origin, "win.ps1"))
 	mux.HandleFunc("GET /install.ps1", bootstrap.Installer(opt.Origin, "install.ps1"))
 	mux.HandleFunc("GET /api/enrollment", s.targets)
 	mux.HandleFunc("POST /api/enrollment", s.targets)

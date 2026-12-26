@@ -2,6 +2,7 @@
 package bootstrap
 
 import (
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -9,16 +10,29 @@ import (
 	"strings"
 )
 
-//go:embed install.sh install.ps1 provider.cjs setup.cjs assets.json
+//go:embed win.ps1 install.sh install.ps1 provider.cjs setup.cjs assets.json
 var files embed.FS
 
-func Installer(origin, name string) http.HandlerFunc {
+func render(origin, name string) string {
 	read := func(file string) string {
 		data, err := files.ReadFile(file)
 		if err != nil {
 			panic(err)
 		}
 		return string(data)
+	}
+	if name == "win.ps1" {
+		// Native curl pipes each line separately to Invoke-Expression.
+		lines := strings.Split(strings.TrimSpace(read(name)), "\n")
+		for i := range lines {
+			lines[i] = strings.TrimSpace(lines[i])
+		}
+		launcher := strings.Join(lines, " ")
+		digest := sha256.Sum256([]byte(render(origin, "install.ps1")))
+		return strings.NewReplacer(
+			"INSTALL_URL", strings.ReplaceAll(origin, "'", "''")+"/install.ps1",
+			"INSTALL_SHA256", fmt.Sprintf("%x", digest),
+		).Replace(launcher)
 	}
 	quoted, _ := json.Marshal(origin)
 	source := "const origin = " + string(quoted) + ";\nconst assets = " + read("assets.json") + ";\n" + read("provider.cjs") + "\n" + read("setup.cjs")
@@ -34,7 +48,11 @@ func Installer(origin, name string) http.HandlerFunc {
 		}
 		source = ascii.String()
 	}
-	script := strings.Replace(read(name), "/*SETUP*/", source, 1)
+	return strings.Replace(read(name), "/*SETUP*/", source, 1)
+}
+
+func Installer(origin, name string) http.HandlerFunc {
+	script := render(origin, name)
 	length := fmt.Sprint(len(script))
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", length)

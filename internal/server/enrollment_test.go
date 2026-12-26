@@ -46,7 +46,7 @@ func TestProfiles(t *testing.T) {
 
 func TestPublicInstallers(t *testing.T) {
 	handler := New(nil, Options{Origin: testOrigin, Profiles: []Profile{fixture()}})
-	for _, path := range []string{"/install.sh", "/install.ps1"} {
+	for _, path := range []string{"/install.sh", "/install.ps1", "/win"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		body := w.Body.String()

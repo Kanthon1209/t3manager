@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"net/http/httptest"
@@ -34,6 +35,28 @@ func TestPackages(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsLauncher(t *testing.T) {
+	for _, origin := range []string{"https://console.example.org", "https://other.example.org:8443"} {
+		get := func(name string) string {
+			rec := httptest.NewRecorder()
+			Installer(origin, name)(rec, httptest.NewRequest("GET", "/", nil))
+			if rec.Result().ContentLength != int64(rec.Body.Len()) {
+				t.Fatalf("%s response length mismatch", name)
+			}
+			return rec.Body.String()
+		}
+		launcher := get("win.ps1")
+		if len(launcher) > 1024 || strings.ContainsAny(launcher, "\r\n") || strings.Contains(launcher, "INSTALL_") {
+			t.Fatal("expected a single short PowerShell command without placeholders")
+		}
+		digest := sha256.Sum256([]byte(get("install.ps1")))
+		if !strings.Contains(launcher, "'"+origin+"/install.ps1'") || !strings.Contains(launcher, "'"+hex.EncodeToString(digest[:])+"'") {
+			t.Fatal("launcher must verify the exact installer served by its origin")
+		}
+	}
+}
+
 func TestRenderedSyntax(t *testing.T) {
 	rec := httptest.NewRecorder()
 	Installer("https://console.example.org", "install.sh")(rec, httptest.NewRequest("GET", "/install.sh", nil))

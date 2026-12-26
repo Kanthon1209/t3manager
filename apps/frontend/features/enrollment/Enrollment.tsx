@@ -56,7 +56,7 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
   },[pending,count]);
 
   const command = windows
-    ? `foreach($i in 1..3){$s=curl.exe -qfsS --http1.1 ${origin}/install.ps1 | Out-String; if(!$LASTEXITCODE -and $s){iex $s; break}}`
+    ? `curl.exe -qfsS ${origin}/win | iex`
     : `curl -fsS '${origin}/install.sh' | sh`;
   async function copy() {
     try { await navigator.clipboard.writeText(command); setStatus("已复制安装命令"); }
@@ -107,7 +107,8 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
       <code>{command}</code>
       <div className={styles.actions}>
         <button className="primary" onClick={copy}>复制命令</button>
-        <a href={windows?"/install.ps1":"/install.sh"} target="_blank" rel="noreferrer">查看脚本</a>
+        {windows && <a href="/win" target="_blank" rel="noreferrer">查看引导脚本</a>}
+        <a href={windows?"/install.ps1":"/install.sh"} target="_blank" rel="noreferrer">查看安装脚本</a>
       </div>
       <p>在{windows?" PowerShell ":"终端"}中粘贴运行，按提示填写模型服务商地址、模型名称和密钥。已有配置可保留。首次接入需打开确认链接。登录电脑后自动启动{windows?"。":"，Linux 服务器可在开机时启动。"}</p>
       <p>可重复运行，版本匹配的组件会跳过安装。服务商密钥仅在本机输入和保存。</p>
