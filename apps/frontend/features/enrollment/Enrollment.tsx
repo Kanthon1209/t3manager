@@ -56,7 +56,7 @@ export default function Enrollment({revision, count, onChange, onExpired}: Props
   },[pending,count]);
 
   const command = windows
-    ? `irm '${origin}/install.ps1' | iex`
+    ? `& { $s = curl.exe -q -fsS --tlsv1.2 --connect-timeout 15 '${origin}/install.ps1'; if ($LASTEXITCODE -eq 0 -and $s -and $s[0] -eq '& {') { iex ($s -join [char]10) } else { throw 'Installer download failed' } }`
     : `curl -fsS '${origin}/install.sh' | sh`;
   async function copy() {
     try { await navigator.clipboard.writeText(command); setStatus("已复制安装命令"); }
