@@ -1,0 +1,117 @@
+.login {
+  --ink: #171717;
+  --muted: #545459;
+  --paper: #fcfcfd;
+  color-scheme: light;
+  color: var(--ink);
+  background: var(--paper);
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 40px 24px;
+}
+
+.content {
+  width: min(100%, 360px);
+  min-width: 0;
+}
+
+.content img {
+  filter: grayscale(1) invert(1) contrast(1.6);
+}
+
+.content h1 {
+  font-size: 30px;
+  margin: 26px 0 7px;
+}
+
+.content form {
+  margin-top: 32px;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  position: relative;
+  background: white;
+  border: 1px solid #ccced2;
+  border-radius: 9px;
+  box-shadow: 0 1px 3px #00000008;
+}
+
+.field + .field {
+  margin-top: 20px;
+}
+
+.field:focus-within {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 15px;
+  height: 52px;
+  font-size: 16px;
+  border-radius: inherit;
+  outline: none;
+}
+
+.field label {
+  position: absolute;
+  left: 11px;
+  padding: 0 4px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.field input:focus + label,
+.field input:not(:placeholder-shown) + label,
+.field input:autofill + label {
+  top: 0;
+  transform: translateY(-50%);
+  background: linear-gradient(var(--paper) 50%, white 50%);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.field button {
+  width: 48px;
+  height: 48px;
+  color: var(--muted);
+}
+
+.content button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.content [role="alert"] {
+  color: #b42318;
+  min-height: 24px;
+  padding: 0;
+}
+
+.content [role="alert"]:not(:empty) {
+  padding: 10px 0;
+}
+
+.content button[type="submit"] {
+  width: 100%;
+  min-height: 50px;
+  border-radius: 9px;
+  background: var(--ink);
+  color: white;
+  font-weight: 600;
+}
+
+.content button[type="submit"]:enabled:hover {
+  background: #333;
+}
+
+.content footer {
+  border: 0;
+  padding: 26px 0 0;
+  font-size: 12px;
+}

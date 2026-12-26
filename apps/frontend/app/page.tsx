@@ -2,15 +2,13 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Network from "./Network";
+import styles from "./login.module.css";
 import metadata from "../package.json";
 
 type Session = { username: string; expiresAt: string; devices: number; version: string };
 const paths = {
-  user: "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2",
-  lock: "M6 10h12a2 2 0 0 1 2 2v8H4v-8a2 2 0 0 1 2-2Zm1 0V7a5 5 0 0 1 10 0v3m-5 4v2",
   eye: "M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   hidden: "M3 3l18 18M9 5.5 12 5c7 0 10 7 10 7a17 17 0 0 1-3 4M5 8a19 19 0 0 0-3 4s3 7 10 7l4-.7",
-  arrow: "M4 12h16m-6-6 6 6-6 6",
   display: "M2 4h20v13H2zM8 21h8m-4-4v4",
   shield: "m12 2 8 3v6q0 7-8 11-8-4-8-11V5zm-4 9 3 3 5-5",
 };
@@ -60,9 +58,37 @@ export default function Home() {
     } catch {setMessage("退出失败，请重试");}
     finally {setBusy(false);}
   }
+  if (!session) {
+    return <main className={styles.login}>
+      <div className={styles.content}>
+        <div className="brand"><img src="/icon.svg" width="38" height="38" alt=""/>T3 Manager</div>
+        <h1>登录</h1>
+        <p>使用管理员账号登录</p>
+        <form onSubmit={login} method="post">
+          <div className={styles.field}>
+            <input id="username" name="username" required autoComplete="username"
+              placeholder=" " autoCapitalize="none" spellCheck={false} maxLength={80}/>
+            <label htmlFor="username">账号</label>
+          </div>
+          <div className={styles.field}>
+            <input id="password" name="password" required autoComplete="current-password"
+              type={visible ? "text" : "password"} placeholder=" " maxLength={72}/>
+            <label htmlFor="password">密码</label>
+            <button type="button" aria-label={visible ? "隐藏密码" : "显示密码"}
+              onClick={() => setVisible(!visible)}>
+              <Icon name={visible ? "hidden" : "eye"}/>
+            </button>
+          </div>
+          <div role="alert">{message}</div>
+          <button type="submit" disabled={busy}>{busy ? "请稍候…" : "登录"}</button>
+        </form>
+        <footer><span>简体中文</span><span>T3 Manager v{metadata.version}</span></footer>
+      </div>
+    </main>;
+  }
   return <div className="shell">
     <header><div className="brand"><img src="/icon.svg" width="37" height="37" alt=""/>T3 Manager</div>
-      {session ? <button className="secondary" onClick={logout} disabled={busy}>退出登录</button> : <span className="caption">设备管理平台</span>}
+      <button className="secondary" onClick={logout} disabled={busy}>退出登录</button>
     </header>
     <main>
       <section className="hero">
@@ -70,24 +96,15 @@ export default function Home() {
         <h1>设备与工作区<span>管理中心</span></h1>
         <Network/>
       </section>
-      {session ? <section className="panel">
+      <section className="panel">
         <div className="online"><i/> 已登录 · {session.username}</div>
         <h2>设备总览</h2>
         <div className="empty"><Icon name="display"/><strong>{session.devices ? `已登记 ${session.devices} 台设备` : "暂无设备"}</strong><p>{session.devices ? "设备数量已同步" : "设备接入后将在这里显示"}</p></div>
         <p className="expiry">登录有效至 {new Date(session.expiresAt).toLocaleString("zh-CN",{hour12:false})}</p>
         <button className="primary" disabled={busy} onClick={()=>{setBusy(true);refresh().catch(()=>setMessage("刷新失败，请稍后重试")).finally(()=>setBusy(false));}}>刷新状态</button>
         <div role="alert">{message}</div>
-      </section> : <form className="panel" onSubmit={login}>
-        <h2>登录管理台</h2><p>请输入管理员账号和密码</p>
-        <label htmlFor="username">账号</label>
-        <div className="field"><Icon name="user"/><input id="username" name="username" required autoComplete="username" placeholder="请输入账号" autoCapitalize="none" maxLength={80}/></div>
-        <label htmlFor="password">密码</label>
-        <div className="field"><Icon name="lock"/><input id="password" name="password" required autoComplete="current-password" type={visible?"text":"password"} placeholder="请输入密码" maxLength={72}/>
-        <button type="button" className="eye" aria-label={visible?"隐藏密码":"显示密码"} onClick={()=>setVisible(!visible)}><Icon name={visible?"hidden":"eye"}/></button></div>
-        <div role="alert">{message}</div>
-        <button className="primary" disabled={busy}>{busy?"请稍候…":"登录"} <Icon name="arrow"/></button>
-      </form>}
+      </section>
     </main>
-    <footer><span>T3 Manager <b>v{session?.version??metadata.version}</b></span><span><Icon name="shield"/> 仅限授权人员访问</span></footer>
+    <footer><span>T3 Manager <b>v{session.version}</b></span><span><Icon name="shield"/> 仅限授权人员访问</span></footer>
   </div>;
 }

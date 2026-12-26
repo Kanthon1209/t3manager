@@ -2,12 +2,12 @@
 :root{color-scheme:dark;--fg:#f1f6fa;--muted:#9caebe;--mint:#80eed9}
 body{margin:0;color:var(--fg);font:15px/1.55 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;background:radial-gradient(ellipse at 24% 55%,#0b2932 0,transparent 50%),linear-gradient(112deg,#08151e,#0a111d 70%);min-height:100svh}
 .shell{width:min(1180px,87%);min-height:100svh;margin:auto;display:flex;flex-direction:column}
-header,footer,.brand,footer span,.field,button,.online,.eyebrow{display:flex;align-items:center}
+header,footer,.brand,footer span,button,.online,.eyebrow{display:flex;align-items:center}
 header,footer{justify-content:space-between}
 header{padding:36px 0}
 .brand{font-size:21px;font-weight:680;letter-spacing:-.7px;gap:13px}
-.caption,footer,.expiry{font-size:13px;color:var(--muted)}
-main{display:grid;grid-template-columns:1.15fr 1fr;align-items:center;gap:7%;flex:1;padding:40px 3%}
+footer,.expiry{font-size:13px;color:var(--muted)}
+.shell main{display:grid;grid-template-columns:1.15fr 1fr;align-items:center;gap:7%;flex:1;padding:40px 3%}
 .eyebrow,.online{color:var(--mint);gap:11px;font-size:12px;font-weight:600;letter-spacing:2.1px}
 .eyebrow i{height:2px;width:28px;background:currentColor}
 h1{font-size:clamp(36px,4.1vw,62px);font-weight:650;letter-spacing:-.04em;line-height:1.24;margin:22px 0 0}
@@ -16,17 +16,9 @@ h1 span{display:block;color:var(--mint)}
 .panel{width:100%;max-width:444px;justify-self:end;padding:clamp(32px,3.6vw,50px);border:1px solid #293a47;border-radius:24px;background:linear-gradient(140deg,#152631ef,#101a28 62%);box-shadow:0 24px 80px #01091144}
 h2{font-weight:640;font-size:28px;line-height:1.35;margin:0 0 9px;letter-spacing:-.02em}
 p{margin:0;color:var(--muted);font-size:14px}
-label{display:block;font-size:14px;font-weight:500;margin:24px 0 9px}
-form p+label{margin-top:33px}
-.field{border:1px solid #344451;border-radius:10px;background:#0b1520;color:#8da5b6;padding:0 14px;gap:11px;height:50px}
-.field:focus-within{border-color:var(--mint);box-shadow:0 0 0 3px #7df4df12}
 input,button{font:inherit;color:inherit;background:none;border:0}
-input{flex:1;width:0;outline:none;color:var(--fg);padding:8px 0;font-size:16px}
-input::placeholder{color:#75889b;font-size:14px}
 button{cursor:pointer;justify-content:center;gap:9px;border-radius:10px}
 button:focus-visible{outline:2px solid var(--mint);outline-offset:4px}
-.eye{height:44px;width:40px;margin-right:-10px}
-.eye:hover{color:var(--mint)}
 [role=alert]{color:#ffb7a5;min-height:34px;padding:6px 0;font-size:13px}
 .primary{font-weight:650;color:#062321;background:var(--mint);width:100%;min-height:50px;gap:12px}
 .primary:hover{background:#a3f7e7}
@@ -46,10 +38,10 @@ footer b{font-weight:400;font-variant-numeric:tabular-nums}
 header{padding:24px 0}
 .brand{font-size:19px;gap:10px}
 .brand img{width:32px;height:32px}
-main{display:flex;justify-content:center;padding:26px 0}
+.shell main{display:flex;justify-content:center;padding:26px 0}
 .hero{display:none}
 .panel{max-width:none;padding:32px 25px}
 footer{font-size:12px;padding:20px 0}
 footer span{gap:5px}
 }
-@media(max-width:375px){.caption{display:none}footer{font-size:11px}}
+@media(max-width:375px){footer{font-size:11px}}
