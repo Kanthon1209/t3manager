@@ -28,13 +28,18 @@ if ($env:OS -eq 'Windows_NT') {
         & chmod +x "$DestinationPath/$folder/node.exe"
     }
 }
-$hash = (Get-FileHash fixture.zip).Hash
-$before = (Get-FileHash installer.ps1).Hash.ToLowerInvariant()
+function Get-FixtureDigest($file) {
+    $stream = [IO.File]::OpenRead((Resolve-Path $file).Path)
+    try { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)).Replace('-', '') }
+    finally { $stream.Dispose() }
+}
+$hash = Get-FixtureDigest fixture.zip
+$before = (Get-FixtureDigest installer.ps1).ToLowerInvariant()
 $pattern = '(?<=\x27win-x64\x27; [$]digest = \x27)[a-f0-9]{64}'
 $installer = ($installer -replace $pattern, $hash).Replace("'v22.24.0'", "'$version'")
 [IO.File]::WriteAllText((Resolve-Path installer.ps1).Path, $installer)
 $launcher = ($launcher -replace $pattern, $hash).Replace("'v22.24.0'", "'$version'")
-$launcher = $launcher.Replace($before, (Get-FileHash installer.ps1).Hash)
+$launcher = $launcher.Replace($before, (Get-FixtureDigest installer.ps1))
 $global:downloads = 0
 function curl.exe {
     if ($args[-3] -ne "https://nodejs.org/dist/v22.24.0/$folder.zip") { throw 'unexpected runtime URL' }

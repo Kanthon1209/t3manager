@@ -37,7 +37,9 @@
                 if ($attempt -eq 3) { throw 'Cannot download Node.js from nodejs.org.' };
                 Start-Sleep -Seconds $attempt;
             };
-            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $digest) { throw 'Node.js checksum failed.' };
+            $stream = [IO.File]::OpenRead($zip);
+            try { $actual = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)).Replace('-', '') } finally { $stream.Dispose() };
+            if ($actual -ne $digest) { throw 'Node.js checksum failed.' };
             Expand-Archive -LiteralPath $zip -DestinationPath $stage;
             $candidate = Join-Path $stage "$name\node.exe";
             if (!(Test-NodeVersion $candidate)) { throw 'Unexpected Node.js version.' };
