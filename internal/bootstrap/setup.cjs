@@ -1,4 +1,4 @@
-// Shared by both interactive installers. Only T3 and frpc run after setup.
+// Shared by both interactive installers. Windows supervisors run under Task Scheduler.
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -161,28 +161,54 @@ function macService(name, args, envPath, selection) {
   else if (!job.stdout.includes('state = running')) run('launchctl',['kickstart',target]);
 }
 
-function windowsService(name, args, envPath, selection) {
-  const command = (selection ? '$env:CODEX_HOME='+psQuote(selection.dir)+'; ' : '') +
-    '$env:Path=' + psQuote(envPath.replaceAll('\u0022','')) + '; & ' + args.map(psQuote).join(' ') +
-    ' *> $null; exit $LASTEXITCODE';
-  const action = '-NoProfile -NonInteractive -WindowStyle Hidden -Command "' + command.replaceAll('"','\\"') + '"';
-  const script = [
+function windowsTask(name, runner, revision, restart) {
+  const command = '& '+psQuote(process.execPath)+' '+psQuote(runner)+' '+revision+'; exit $LASTEXITCODE';
+  const action = '-NoProfile -NonInteractive -WindowStyle Hidden -Command "' + command + '"';
+  return [
     "$ErrorActionPreference='Stop'",
     '$user=[Security.Principal.WindowsIdentity]::GetCurrent().Name',
     '$name=' + psQuote(name+'-'+os.userInfo().username),
     '$a=New-ScheduledTaskAction -Execute (Get-Command powershell.exe).Source -WorkingDirectory $env:USERPROFILE -Argument ' + psQuote(action),
-    '$old=Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue',
-    '$changed=(!$old -or !$old.Settings.Enabled -or $old.Actions[0].Arguments -cne $a.Arguments -or $old.Actions[0].Execute -ne $a.Execute)',
-    'if ($old -and $old.State -eq "Running") { if (!$changed -and '+(selection?.restart?'$false':'$true')+') { return }; Stop-ScheduledTask -TaskName $name }',
-    'if ($changed) {',
-    '$p=New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited',
-    '$t=New-ScheduledTaskTrigger -AtLogOn -User $user',
+    '$old=Get-ScheduledTask -TaskPath "\\" -TaskName $name -ErrorAction SilentlyContinue',
+    '$changed=(!$old -or !$old.Settings.Enabled -or $old.Actions[0].Arguments -cne $a.Arguments -or $old.Actions[0].Execute -ne $a.Execute -or $old.Triggers.Count -ne 2)',
+    'if ($old -and $old.State -eq "Running") { if (!$changed -and '+(restart?'$false':'$true')+') { return }; Stop-ScheduledTask -InputObject $old }',
+    'if ($changed) { $p=New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited',
+    '$login=New-ScheduledTaskTrigger -AtLogOn -User $user',
+    '$retry=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)',
     '$s=New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew',
-    'Register-ScheduledTask -TaskName $name -Action $a -Principal $p -Trigger $t -Settings $s -Force | Out-Null',
+    'Register-ScheduledTask -TaskPath "\\" -TaskName $name -Action $a -Principal $p -Trigger @($login,$retry) -Settings $s -Force | Out-Null',
     '}',
-    'Start-ScheduledTask -TaskName $name'
+    'Start-ScheduledTask -TaskPath "\\" -TaskName $name'
   ].join('; ');
-  run('powershell.exe',['-NoProfile','-NonInteractive','-Command',script]);
+}
+
+function windowsService(name, args, envPath, selection) {
+  const runner = path.join(root,name+'.cjs');
+  const pid = path.join(root,name+'.pid');
+  const env = {PATH:envPath};
+  if (selection) env.CODEX_HOME = selection.dir;
+  const job = {args,home,env,pid,config:selection ? undefined : config};
+  const source = windowsRunner + '\nsupervise('+JSON.stringify(job)+').catch(()=>process.exit(1));\n';
+  const changed = writeChanged(runner,source);
+  const script = windowsTask(name,runner,sha(source),changed || selection?.restart || !fs.existsSync(pid));
+  try {
+    run('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{timeout:45000});
+  } catch {
+    throw Error('无法启动 Windows 后台任务 '+name+'，请检查任务计划程序和当前账号权限。');
+  }
+}
+
+// A healthy response alone may come from an old foreground process.
+function ownsListener(name, port, listing) {
+  try {
+    const pid = fs.readFileSync(path.join(root,'t3-manager-'+name+'.pid'),'utf8').trim();
+    if (!/^[1-9]\d*$/.test(pid)) return false;
+    const rows = listing ?? run('netstat.exe',['-ano','-p','tcp'],{timeout:5000,maxBuffer:4194304});
+    return rows.split(/\r?\n/).some(line=>{
+      const fields = line.trim().split(/\s+/);
+      return fields[0]==='TCP' && fields[1]==='127.0.0.1:'+port && fields[2]==='0.0.0.0:0' && fields.at(-1)===pid;
+    });
+  } catch { return false; }
 }
 
 function service(name, args, selection) {
@@ -371,6 +397,8 @@ async function startTunnel() {
       return response.ok && (await response.json()).http?.some(p=>p.name===proxy && p.status==='running');
     } catch { return false; }
   },'Tunnel registration failed. Check network and gateway settings, then repeat setup.');
+  if (win) await waitUntil(()=>ownsListener('tunnel',3774),
+    '隧道端口未由后台任务接管。请检查任务计划程序和本机端口 3774。');
   return workspace;
 }
 
@@ -405,9 +433,12 @@ async function main() {
   writeChanged(marker,JSON.stringify({origin,codexHome:selection.dir,picker}));
   service('server',[tools.t3,'serve','--mode','web','--host','127.0.0.1','--port','3773','--base-dir',data,'--no-browser'],selection);
   await waitUntil(t3Ready,'T3 did not report an unauthenticated session on 127.0.0.1:3773.');
+  if (win) await waitUntil(()=>ownsListener('server',3773),
+    'T3 端口未由后台任务接管。请检查任务计划程序和本机端口 3773。');
   console.log('T3 is ready. Checking the gateway...');
   const workspace = await startTunnel();
   console.log('T3 和隧道已连接，已设置自动启动。');
+  if (win) console.log('后台任务已接管。保存配对码后可关闭窗口，重启后登录此账号会自动重连。');
   showWorkspacePairing(data,workspace);
 }
 main().catch(error=>{console.error(error.message);process.exitCode=1;});

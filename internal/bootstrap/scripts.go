@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-//go:embed windows.ps1 win.ps1 install.sh install.ps1 provider.cjs setup.cjs assets.json
+//go:embed windows.ps1 win.ps1 install.sh install.ps1 provider.cjs setup.cjs windows-runner.cjs assets.json
 var files embed.FS
 
 func render(origin, name string) string {
@@ -46,6 +46,8 @@ func render(origin, name string) string {
 	source := "const origin = " + string(quoted) + ";\nconst assets = " + read("assets.json") + ";\n" + read("provider.cjs") + "\n" + read("setup.cjs")
 	// Windows PowerShell may decode native curl output with a legacy code page.
 	if name == "install.ps1" {
+		runner, _ := json.Marshal(read("windows-runner.cjs"))
+		source = "const windowsRunner = " + string(runner) + ";\n" + source
 		var ascii strings.Builder
 		for _, r := range source {
 			if r > 127 {

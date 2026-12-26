@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { shortWindowsCommand } from "./windows.mjs";
 import { Icon } from "../Icons";
 import styles from "./enrollment.module.css";
 
@@ -15,6 +16,7 @@ export default function InstallCommands({invitation, disabled}: Props) {
   const [error, setError] = useState("");
   const token = invitation?.invite;
   const origin = window.location.origin;
+  const [backup, setBackup] = useState(false);
   const [win, setWin] = useState("");
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -22,7 +24,7 @@ export default function InstallCommands({invitation, disabled}: Props) {
   // The browser loads the first step so a clean PC can start without
   // connecting to the console through Windows curl or PowerShell.
   useEffect(() => {
-    if (!windows) return;
+    if (!windows || !backup) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     let active = true;
@@ -39,10 +41,11 @@ export default function InstallCommands({invitation, disabled}: Props) {
       .catch(() => { if (active) setFailed(true); })
       .finally(() => clearTimeout(timeout));
     return () => { active = false; controller.abort(); clearTimeout(timeout); };
-  }, [windows, origin, attempt]);
+  }, [windows, origin, attempt, backup]);
   const unix = `curl -fsS '${origin}/install.sh' |`;
+  const full = win && token ? `& { $T3Invite='${token}'; ${win} }` : win;
   const command = windows
-    ? win && token ? `& { $T3Invite='${token}'; ${win} }` : win
+    ? backup ? full : shortWindowsCommand(origin, token)
     : token ? `${unix} T3_INVITE=${token} sh` : `${unix} sh`;
 
   async function copy() {
@@ -61,18 +64,21 @@ export default function InstallCommands({invitation, disabled}: Props) {
     <div className={styles.systems} role="group" aria-label="目标系统">
       {["Windows", "macOS / Linux"].map((label, i) =>
         <button key={label} aria-pressed={windows === (i === 0)}
-          onClick={() => { setWindows(i === 0); setCopied(""); setError(""); }}>{label}</button>)}
+          onClick={() => { setWindows(i === 0); setBackup(false); setCopied(""); setError(""); }}>{label}</button>)}
     </div>
     {windows ? <>
-      <p>自动检查 Node.js，缺少所需版本时会安装到当前用户目录。</p>
-      {win ? <details className={styles.preview}>
-        <summary>查看完整命令</summary>
+      <p>{backup ? "备用命令由浏览器预先加载，适合下载时连接被重置的电脑。" : "自动准备 Node.js。接入完成后可关闭窗口，登录电脑后自动重连。"}</p>
+      {command ? <details key={backup ? "backup" : "short"} className={styles.preview}>
+        <summary>{backup ? "查看完整命令" : "查看短命令"}</summary>
         <code className={styles.command}>{command}</code>
       </details> : failed ? <button disabled={disabled} onClick={() => setAttempt(n => n + 1)}>加载失败，点击重试</button>
         : <p role="status">正在准备命令…</p>}
     </> : <code className={styles.command}>{command}</code>}
     {command && <button className="primary" disabled={disabled} onClick={copy} aria-live="polite">
       <Icon name={copied === command ? "check" : "copy"}/>{copied === command ? "已复制" : "复制命令"}
+    </button>}
+    {windows && <button onClick={() => { setBackup(!backup); setCopied(""); setError(""); }}>
+      {backup ? "改用短命令" : "下载失败？改用备用命令"}
     </button>}
     {error && <p role="alert">{error}</p>}
     <ol className={styles.steps}>

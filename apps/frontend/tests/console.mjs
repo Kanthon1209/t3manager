@@ -100,6 +100,13 @@ try {
   for (const prefix of ["home", "studio"]) {
     await click("接入电脑");
     await click("Windows");
+    await click("复制命令");
+    const short = await page.evaluate(() => navigator.clipboard.readText());
+    assert.ok(short.length < 360 && short.includes(origin + "/win") && !short.includes("T3Invite"));
+    await dialog.getByText("查看短命令").click();
+    assert.equal(await dialog.locator("code").innerText(), short);
+    await fit();
+    await click("下载失败？改用备用命令");
     if (prefix === "home") await click("加载失败，点击重试");
     await click("复制命令");
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), launcher);
@@ -112,6 +119,9 @@ try {
     await click("生成专属命令");
     await dialog.getByText(prefix + "." + zone, {exact: true}).waitFor();
     await click("Windows");
+    await click("复制命令");
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /T3Invite='A{26}'/);
+    await click("下载失败？改用备用命令");
     await click("复制命令");
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
       "& { $T3Invite='" + "A".repeat(26) + "'; " + launcher + " }");

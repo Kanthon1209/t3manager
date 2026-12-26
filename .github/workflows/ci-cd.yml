@@ -47,6 +47,8 @@ jobs:
         with:
           go-version: '1.26.x'
       - run: go test -count=1 -v ./internal/bootstrap -run TestWindows
+      - run: node --test internal/bootstrap/windows-runner.test.cjs
+      - run: node apps/frontend/tests/windows.mjs
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 12

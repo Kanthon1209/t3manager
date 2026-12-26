@@ -252,3 +252,17 @@ test('tool download follows HTTPS redirects and rejects insecure destinations',a
   await assert.rejects(downloadTool('https://example.org/start',archive,
     async ()=>redirect('http://example.org/unsafe')),/Expected HTTPS/);
 });
+
+test('Windows tasks recover after logon and only accept their own listener',()=>{
+  const script=windowsTask('t3-manager-server',"C:\\User's Home\\worker.cjs",'abc',false);
+  assert.match(script,/-AtLogOn -User/);
+  assert.match(script,/-RepetitionInterval \(New-TimeSpan -Minutes 1\)/);
+  assert.match(script,/-MultipleInstances IgnoreNew/);
+  assert.match(script,/-LogonType Interactive -RunLevel Limited/);
+  assert.ok(!script.includes('T3_INVITE'));
+  const pid=path.join(root,'t3-manager-server.pid');
+  fs.writeFileSync(pid,'101');
+  assert.equal(ownsListener('server',3773,' TCP 127.0.0.1:3773 0.0.0.0:0 LISTENING 101'),true);
+  assert.equal(ownsListener('server',3773,' TCP 127.0.0.1:3773 0.0.0.0:0 LISTENING 102'),false);
+  assert.equal(ownsListener('server',3773,' TCP 127.0.0.1:3773 127.0.0.1:9001 ESTABLISHED 101'),false);
+});
