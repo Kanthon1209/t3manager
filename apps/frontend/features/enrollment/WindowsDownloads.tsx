@@ -39,6 +39,8 @@ export default function WindowsDownloads() {
         </div>;
       })}
     </div>
-    <p>Intel 和 AMD 电脑选 x64，骁龙电脑选 ARM64。双击后输入 1 可离线安装组件，按 Enter 可联网接入。</p>
+    <p>Intel 和 AMD 电脑选 x64，骁龙电脑选 ARM64。{packages[0].version === "0.14.0"
+      ? "双击后输入 1 可离线安装组件，按 Enter 可联网接入。"
+      : "双击即可离线安装组件和 tm。联网后打开新终端，运行 tm login 接入。"}</p>
   </section>;
 }

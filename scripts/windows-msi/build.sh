@@ -26,6 +26,13 @@ wixl -D Version="$version" -o "$file" setup.wxs
 msibuild "$file" \
   -q "INSERT INTO \`CustomAction\` (\`Action\`, \`Type\`, \`Source\`, \`Target\`) VALUES ('StartSetup', 210, 'Launcher', '')" \
   -q "INSERT INTO \`InstallUISequence\` (\`Action\`, \`Condition\`, \`Sequence\`) VALUES ('StartSetup', 'NOT Installed AND NOT REMOVE AND UILevel = 5', 6600)"
+if [[ $variant == Offline ]]; then
+  # Deferred installed EXE (1024 + 18) runs as the installing user after
+  # InstallFiles, before InstallFinalize. Propagate failure on install/repair.
+  msibuild "$file" \
+    -q "INSERT INTO \`CustomAction\` (\`Action\`, \`Type\`, \`Source\`, \`Target\`) VALUES ('InstallComponentsOffline', 1042, 'Launcher', '--install-components')" \
+    -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Condition\`, \`Sequence\`) VALUES ('InstallComponentsOffline', 'NOT REMOVE AND (&Setup = 3)', 6500)"
+fi
 mv "$file" "$out/"
 cd "$out"
 sha256sum "$file" > "$file.sha256"

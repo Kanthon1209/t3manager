@@ -413,8 +413,8 @@ async function startTunnel() {
 }
 
 async function main() {
-  if (offlineDir && process.argv[4] === 'components') return prepareTools();
-  if (!process.stdin.isTTY || !process.stdout.isTTY)
+  const componentsOnly = offlineDir && process.argv[4] === 'components';
+  if (!componentsOnly && (!process.stdin.isTTY || !process.stdout.isTTY))
     throw Error('请在交互式终端中运行接入命令。');
   if (!win) process.umask(0o077);
   if (invitation && !/^[A-Z2-7]{26}$/.test(invitation))
@@ -425,6 +425,16 @@ async function main() {
   catch { throw Error('管理台来源文件损坏。请恢复 managed.json 后重试，原配置已保留。'); }
   if (fs.existsSync(marker) && saved?.origin!==origin)
     throw Error('Already managed by a different server.');
+  if (componentsOnly) {
+    await prepareTools();
+    installCLI();
+    return;
+  }
+  if (!saved && process.env.T3_MANAGER_UPDATE==='1' && !fs.existsSync(config) &&
+      fs.existsSync(path.join(root,'tm.cjs'))) {
+    installCLI();
+    return;
+  }
   if (!fs.existsSync(marker) && (fs.existsSync(config) || !await available(3773)))
     throw Error('An existing service or configuration was found. Port 3773 must be free. Nothing was replaced.');
   const updating=process.env.T3_MANAGER_UPDATE==='1';

@@ -45,11 +45,7 @@ func renderWithBundle(origin, name, version, arch string) string {
         if (!(Test-NodeVersion $runtime)) {
             Write-Host 'Preparing private runtime...';
             $zip = Join-Path $PSScriptRoot 'node.zip';`
-			template = strings.Replace(template, "& $runtime $entry", `& $runtime $entry --offline $PSScriptRoot $mode
-            if ($mode -eq 'components') {
-                if ($LASTEXITCODE -ne 0) { throw 'Offline installation failed.' }
-                return
-            }`, 1)
+			template = strings.Replace(template, "& $runtime $entry", "& $runtime $entry --offline $PSScriptRoot $mode", 1)
 		}
 		template = strings.NewReplacer("/*NODE_SOURCE*/", nodeSource, "/*GUARD*/", guard, "/*ACTION*/", strings.TrimRight(template, "\r\n")).Replace(read("windows.ps1"))
 	}

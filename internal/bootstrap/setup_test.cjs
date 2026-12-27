@@ -419,13 +419,16 @@ test('tm updates only from its management origin and never passes invitations',a
   const {tm,runInstaller}=require(path.join(root,'tm.cjs'));
   await assert.rejects(tm('pair'),/交互式/);
   await assert.rejects(tm('update'),/交互式/);
+  await assert.rejects(tm('login'),/交互式/);
   const descriptors=[process.stdin,process.stdout].map(stream=>Object.getOwnPropertyDescriptor(stream,'isTTY'));
   const body='#!/bin/sh\n# '+origin;
   let file;
   try {
     for (const stream of [process.stdin,process.stdout]) Object.defineProperty(stream,'isTTY',{configurable:true,value:true});
     process.env.T3_INVITE='test-only';
-    for (const action of ['update','configure']) {
+    for (const action of ['update','configure','login']) {
+      process.env.T3_MANAGER_UPDATE='1';
+      process.env.T3_MANAGER_CONFIGURE='1';
       await runInstaller(action,async(url,opts)=>{
         assert.equal(url,origin+'/install.sh');
         assert.equal(opts.redirect,'error');
@@ -433,7 +436,8 @@ test('tm updates only from its management origin and never passes invitations',a
       },(bin,args,{env})=>{
         assert.equal(bin,'/bin/sh');
         assert.equal(env.T3_INVITE,undefined);
-        assert.equal(env['T3_MANAGER_'+action.toUpperCase()],'1');
+        assert.equal(env.T3_MANAGER_UPDATE,action==='update'?'1':undefined);
+        assert.equal(env.T3_MANAGER_CONFIGURE,action==='configure'?'1':undefined);
         file=args[0];
         assert.equal(fs.readFileSync(file,'utf8'),body);
         return {status:0};
@@ -443,6 +447,8 @@ test('tm updates only from its management origin and never passes invitations',a
     await assert.rejects(runInstaller('update',async()=>new Response('#!/bin/sh\n# different'),assert.fail),/不匹配/);
   } finally {
     delete process.env.T3_INVITE;
+    delete process.env.T3_MANAGER_UPDATE;
+    delete process.env.T3_MANAGER_CONFIGURE;
     [process.stdin,process.stdout].forEach((stream,i)=>{
       if (descriptors[i]) Object.defineProperty(stream,'isTTY',descriptors[i]);
       else delete stream.isTTY;

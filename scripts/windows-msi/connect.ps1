@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$Host.UI.RawUI.WindowTitle = 'T3 Manager Setup'
+if (!$ComponentsOnly) { $Host.UI.RawUI.WindowTitle = 'T3 Manager Setup' }
 Set-Location -LiteralPath $env:USERPROFILE
 Write-Host 'T3 Manager  TM_VERSION' -ForegroundColor Cyan
 Write-Host '管理台  CONSOLE_URL'
@@ -11,7 +11,7 @@ try {
     $T3Invite = $null
     /*INSTALLER*/
     if ($mode -eq 'components') {
-        Write-Host '离线组件已就绪。联网后从开始菜单打开 T3 Manager Setup，按 Enter 继续接入。' -ForegroundColor Green
+        Write-Host '组件和 tm 已安装。请打开新终端，联网后执行 tm login。' -ForegroundColor Green
     }
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red

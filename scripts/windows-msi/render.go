@@ -44,8 +44,9 @@ func main() {
 		name = "T3 Manager Offline"
 		prompt = `$mode = 'components'
 if (!$ComponentsOnly) {
-    $choice = Read-Host '输入 1 仅离线安装组件，按 Enter 安装并联网接入，其他输入取消'
-    if ($choice -eq '') { $mode = 'connect' } elseif ($choice -ne '1') { exit 0 }
+    Write-Host '组件和 tm 已安装。可在新终端运行 tm login，也可在此继续。'
+    if ((Read-Host '按 Enter 联网接入，输入其他内容退出') -ne '') { exit 0 }
+    $mode = 'connect'
 }`
 		template = append([]byte("param([switch]$ComponentsOnly)\n"), template...)
 	}

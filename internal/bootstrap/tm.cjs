@@ -119,7 +119,7 @@ async function changeServices(action,control,probe) {
 // Use the same pinned HTTPS management origin as installation. Never use an
 // address supplied by a device profile, command argument or redirect.
 async function runInstaller(action,request=fetch,launch=spawnSync) {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error('请在交互式终端中更新。');
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error('请在交互式终端中运行此命令。');
   const win=process.platform==='win32';
   const response=await request(tmOrigin+(win?'/win':'/install.sh'),{
     redirect:'error',signal:AbortSignal.timeout(30000)
@@ -132,14 +132,15 @@ async function runInstaller(action,request=fetch,launch=spawnSync) {
   delete env.T3_INVITE;
   delete env.T3_MANAGER_UPDATE;
   delete env.T3_MANAGER_CONFIGURE;
-  env[action==='update'?'T3_MANAGER_UPDATE':'T3_MANAGER_CONFIGURE']='1';
+  if (action==='update') env.T3_MANAGER_UPDATE='1';
+  if (action==='configure') env.T3_MANAGER_CONFIGURE='1';
   const dir=fs.mkdtempSync(path.join(__dirname,'upgrade-'));
   const file=path.join(dir,win?'install.ps1':'install.sh');
   try {
     if (!win) fs.writeFileSync(file,body,{mode:0o600});
     const result=win ? launch('powershell.exe',['-NoProfile','-Command',body],{env,stdio:'inherit'}) :
       launch('/bin/sh',[file],{env,stdio:'inherit'});
-    if (result.status!==0) throw Error('更新未完成，请检查上方提示。');
+    if (result.status!==0) throw Error(action==='login'?'接入未完成，请检查上方提示。':'更新未完成，请检查上方提示。');
     return 0;
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 }
@@ -178,7 +179,7 @@ async function localPair(probe) {
 
 async function summary(control,probe,log) {
   log('T3 Manager '+tmVersion);
-  if (!fs.existsSync(config)) { log('尚未接入。请在管理台复制接入命令。');return 1; }
+  if (!fs.existsSync(config)) { log('尚未接入。联网后运行 tm login，或在管理台复制专属命令。');return 1; }
   let available=true;
   try {
     const info=await deviceInfo(fs.readFileSync(config,'utf8'),tmOrigin);
@@ -239,7 +240,7 @@ async function tm(action,control=service,probe=['reset','logout','restart','clos
   if (!action) return summary(control,probe,log);
   if (action==='stop') action='close';
   if (action==='pair') return localPair(probe);
-  if (action==='update' || action==='configure') return runInstaller(action);
+  if (['login','update','configure'].includes(action)) return runInstaller(action);
   if (action==='logout' || action==='reset') return reset(control,probe,log,confirm,action==='logout');
   if (['start','restart'].includes(action) && fs.existsSync(config) && retiredProfile(fs.readFileSync(config,'utf8')))
     throw Error('旧固定入口已停用，请运行新版接入命令。');
@@ -254,6 +255,7 @@ async function tm(action,control=service,probe=['reset','logout','restart','clos
   }
   if (!['start','close','status'].includes(action)) {
     log('tm 查看设备信息  ·  tm status 查看服务  ·  tm version 查看版本');
+    log('tm login 接入设备或恢复连接');
     log('tm start 启动  ·  tm stop 或 tm close 暂停  ·  tm restart 重启');
     log('tm update 更新本机命令  ·  tm configure 设置模型  ·  tm pair 获取配对码');
     log('tm logout 解除管理台绑定并清除本机配置');
