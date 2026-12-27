@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: T3 Manager
-  version: 0.14.0
+  version: 0.15.0
 paths:
   /api/health:
     get:
@@ -19,6 +19,44 @@ paths:
                   version: {type: string}
                   revision: {type: string}
         '503': {description: Not initialized or unavailable}
+  /api/installers/windows:
+    get:
+      operationId: windowsInstallers
+      security: [{session: []}]
+      responses:
+        '200':
+          description: Published offline installers with checksum files
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [arch, version, file, bytes]
+                  properties:
+                    arch: {type: string, enum: [x64, arm64]}
+                    version: {type: string}
+                    file: {type: string}
+                    bytes: {type: integer, minimum: 1}
+        '401': {description: Session required}
+        '503': {description: Service unavailable}
+  /api/installers/windows/{file}:
+    get:
+      operationId: downloadWindowsInstaller
+      security: [{session: []}]
+      parameters:
+        - {name: file, in: path, required: true, description: Published MSI name or its .sha256 sidecar, schema: {type: string}}
+        - {name: Range, in: header, schema: {type: string}}
+      responses:
+        '200':
+          description: Installer or checksum attachment
+          content:
+            application/octet-stream: {schema: {type: string, format: binary}}
+        '206': {description: Requested byte range}
+        '401': {description: Session required}
+        '404': {description: File not published}
+        '416': {description: Invalid byte range}
+        '503': {description: Service unavailable}
   /api/session:
     post:
       operationId: login

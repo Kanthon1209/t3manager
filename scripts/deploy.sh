@@ -12,6 +12,7 @@ compose() {
     docker compose --project-directory "$PWD" -f "$RELEASE_DIR/compose.yaml" "$@"
 }
 compose config --quiet </dev/null
+if [[ ! -d downloads ]]; then mkdir -m 755 downloads; fi
 if [[ ! -d relay ]]; then mkdir -m 755 relay; fi
 # The release-specific init script mount changes path even when its content is identical.
 database_flags=()

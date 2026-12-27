@@ -100,3 +100,24 @@
 .management button { min-height: 42px; font-size: 14px; padding-inline: 6px; }
 .dialog .advanced { border-top: 1px solid var(--line); border-radius: 0; color: var(--muted); font-size: 14px; padding-top: 16px; }
 @media (max-width: 350px) { .management { grid-template-columns: 1fr; } }
+
+.downloads { font-size: 14px; }
+.downloads span, .downloads p { color: var(--muted); font-size: 13px; }
+.downloads > span { margin-left: 5px; }
+.packages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 10px 0; }
+.packages > div { text-align: center; }
+.packages a { color: var(--ink); }
+.packages a:first-child {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  margin-bottom: 6px;
+  font-weight: 550;
+  text-decoration: none;
+}
+.packages a:first-child:hover { background: var(--soft); border-color: var(--subtle); }
+.packages a:last-child { margin-left: 8px; font-size: 12px; text-underline-offset: 3px; }

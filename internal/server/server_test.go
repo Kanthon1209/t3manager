@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -54,7 +55,16 @@ func TestSession(t *testing.T) {
 		t.Fatal("duplicate bootstrap")
 	}
 	const origin = "https://console.example.org"
-	srv := httptest.NewTLSServer(New(db, Options{Origin: origin, Version: "test"}))
+	downloads := t.TempDir()
+	const filename = "T3-Manager-Offline-1.2.3-x64.msi"
+	const catalog = "/api/installers/windows"
+	const download = catalog + "/" + filename
+	for name, data := range map[string]string{"version": "1.2.3", filename: "sample", filename + ".sha256": "checksum", "private": "hidden"} {
+		if err := os.WriteFile(filepath.Join(downloads, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewTLSServer(New(db, Options{Origin: origin, Version: "test", Downloads: downloads}))
 	defer srv.Close()
 	var cookie *http.Cookie
 	call := func(method, path, from, body string, want int) *http.Response {
@@ -79,6 +89,8 @@ func TestSession(t *testing.T) {
 	const path = "/api/session"
 	const body = `{"username":"admin","password":"test-only-password-123"}`
 	call("GET", "/api/health", origin, "", 200)
+	call("GET", catalog, origin, "", 401)
+	call("GET", download, origin, "", 401)
 	call("GET", path, origin, "", 401)
 	call("POST", path, "https://other.example.org", body, 403)
 	call("POST", path, origin, `{"username":"admin","password":"wrong"}`, 401)
@@ -88,8 +100,25 @@ func TestSession(t *testing.T) {
 		t.Fatal("unsafe cookie")
 	}
 	call("GET", path, origin, "", 200)
+	call("GET", catalog, origin, "", 200)
+	call("GET", download+".sha256", origin, "", 200)
+	call("GET", catalog+"/private", origin, "", 404)
+	call("GET", catalog+"/T3-Manager-Offline-1.2.3-arm64.msi", origin, "", 404)
+	req, _ := http.NewRequest("GET", srv.URL+download, nil)
+	req.AddCookie(cookie)
+	req.Header.Set("Range", "bytes=1-3")
+	partial, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(partial.Body)
+	partial.Body.Close()
+	if err != nil || partial.StatusCode != 206 || string(data) != "amp" || partial.Header.Get("Content-Disposition") != `attachment; filename="`+filename+`"` {
+		t.Fatal("incorrect installer range or attachment")
+	}
 	call("DELETE", path, "", "", 403)
 	call("DELETE", path, origin, "", 204)
+	call("GET", download, origin, "", 401)
 	call("GET", path, origin, "", 401)
 	cookie = call("POST", path, origin, body, 204).Cookies()[0]
 	if _, err = db.ExecContext(ctx, "UPDATE sessions SET expires_at=now()"); err != nil {

@@ -22,9 +22,9 @@ import (
 const cookieName = "__Host-t3manager"
 
 type Options struct {
-	Zone                           *gateway.Zone
-	Monitor                        *Monitor
-	Origin, Web, Version, Revision string
+	Zone                                      *gateway.Zone
+	Monitor                                   *Monitor
+	Origin, Web, Version, Revision, Downloads string
 }
 type server struct {
 	Options
@@ -72,6 +72,8 @@ func New(db *sql.DB, opt Options) http.Handler {
 	mux.HandleFunc("GET /install.sh", bootstrap.Installer(opt.Origin, "install.sh", opt.Version))
 	mux.HandleFunc("GET /win", bootstrap.Installer(opt.Origin, "win.ps1", opt.Version))
 	mux.HandleFunc("GET /install.ps1", bootstrap.Installer(opt.Origin, "install.ps1", opt.Version))
+	mux.HandleFunc("GET /api/installers/windows", s.installers)
+	mux.HandleFunc("GET /api/installers/windows/{file}", s.installers)
 	mux.HandleFunc("GET /api/enrollment", s.targets)
 	mux.HandleFunc("POST /api/enrollment", s.targets)
 	mux.HandleFunc("DELETE /api/enrollment", s.targets)

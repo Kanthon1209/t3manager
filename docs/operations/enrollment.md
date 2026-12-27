@@ -25,7 +25,7 @@ MSI 仅包含启动器和与该版本一致的通用接入脚本。安装后仍�
 
 ### Windows 离线安装包
 
-按 Windows「设置 → 系统 → 系统信息」里的系统类型选择 x64 或 ARM64 的 T3 Manager Offline MSI。文件包含指定架构的 Node.js、Codex、T3 和 FRP。可将单个 MSI 拷到目标电脑，用 PowerShell 的 Get-FileHash 与随包提供的 SHA-256 对照。
+登录管理台后，选择「接入电脑 → Windows → 离线安装包」。按 Windows「设置 → 系统 → 系统信息」里的系统类型选择 x64 或 ARM64 的 T3 Manager Offline MSI。文件包含指定架构的 Node.js、Codex、T3 和 FRP。可将单个 MSI 拷到目标电脑，用 PowerShell 的 Get-FileHash 与随包提供的 SHA-256 对照。
 
 双击安装，在弹出的窗口输入 **1** 并按 Enter，仅在当前用户目录安装组件。此步无需联网，不登记设备、不配对、不创建自启任务。联网后从开始菜单打开 **T3 Manager Offline**，按 Enter 继续通用接入。已联网时也可首次就按 Enter。组件从本机读取，缺失或校验失败时请用原 MSI 修复。管理台确认、隧道和在线模型仍需要网络。
 

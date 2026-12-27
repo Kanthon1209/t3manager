@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { shortWindowsCommand } from "./windows.mjs";
 import { Icon } from "../Icons";
+import WindowsDownloads from "./WindowsDownloads";
 import styles from "./enrollment.module.css";
 
 export type Invitation = {host: string; invite: string; expiresAt: string};
@@ -66,6 +67,7 @@ export default function InstallCommands({invitation, disabled}: Props) {
         <button key={label} aria-pressed={windows === (i === 0)}
           onClick={() => { setWindows(i === 0); setBackup(false); setCopied(""); setError(""); }}>{label}</button>)}
     </div>
+    {windows && !invitation && <WindowsDownloads/>}
     {windows ? <>
       <p>{backup ? "备用命令由浏览器预先加载，适合下载时连接被重置的电脑。" : "无需预装 Node.js，在 PowerShell 运行一次即可安装。"}</p>
       {!backup ? <code className={styles.command}>{command}</code> : command ? <details className={styles.preview}>

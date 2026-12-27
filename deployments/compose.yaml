@@ -38,6 +38,7 @@ services:
     volumes:
       - ${RELEASE_DIR:?Select a verified release}:/app:ro
       - ./relay:/relay:ro
+      - ./downloads:/downloads:ro
     secrets: [db_password]
     read_only: true
     cap_drop: [ALL]

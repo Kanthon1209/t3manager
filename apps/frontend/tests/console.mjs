@@ -31,6 +31,11 @@ try {
     if (url.origin !== origin) return route.abort();
     const path = url.pathname;
     const method = req.method();
+    if (path === "/api/installers/windows") {
+      return route.fulfill({json: ["x64", "arm64"].map(arch => ({
+        arch, version: "1.2.3", bytes: 420000000, file: "T3-Manager-Offline-1.2.3-" + arch + ".msi"
+      }))});
+    }
     if (path === "/win") {
       assert.equal(req.url(), origin + "/win");
       if (failOnce) {
@@ -122,6 +127,14 @@ try {
     await click("接入电脑");
     await click("Windows");
     await click("复制命令");
+    for (const arch of ["x64", "ARM64"]) {
+      const file = "T3-Manager-Offline-1.2.3-" + arch.toLowerCase() + ".msi";
+      const link = dialog.getByRole("link", {name: "下载 " + arch});
+      assert.equal(await link.getAttribute("download"), file);
+      assert.equal(await link.getAttribute("href"), "/api/installers/windows/" + file);
+      assert.equal(await dialog.getByRole("link", {name: arch + " SHA-256"}).getAttribute("href"),
+        "/api/installers/windows/" + file + ".sha256");
+    }
     const short = await page.evaluate(() => navigator.clipboard.readText());
     assert.ok(short.length <= 70 && short === "irm " + origin + "/win -MaximumRedirection 0 | iex");
     assert.equal(await dialog.locator("code").innerText(), short);
@@ -141,6 +154,7 @@ try {
     await dialog.getByText(/tm logout/).waitFor();
     await click("Windows");
     await click("复制命令");
+    assert.equal(await dialog.locator("a[download]").count(), 0);
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /T3Invite='A{26}'/);
     await click("下载失败？改用备用命令");
     await click("复制命令");
