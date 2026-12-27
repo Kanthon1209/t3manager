@@ -23,6 +23,22 @@ MSI 仅包含启动器和与该版本一致的通用接入脚本。安装后仍�
 
 通过 Linux 构建时准备 Go、wixl 和 msitools，在仓库根目录设置 PUBLIC_ORIGIN 为管理台的 HTTPS 来源，运行 `scripts/windows-msi/build.sh`。从 dist 取得 MSI 及 SHA-256 文件。构建时不传入邀请码或设备凭据。CI 仅使用示例地址，不分发测试包。
 
+### Windows 离线安装包
+
+按 Windows「设置 → 系统 → 系统信息」里的系统类型选择 x64 或 ARM64 的 T3 Manager Offline MSI。文件包含指定架构的 Node.js、Codex、T3 和 FRP。可将单个 MSI 拷到目标电脑，用 PowerShell 的 Get-FileHash 与随包提供的 SHA-256 对照。
+
+双击安装，在弹出的窗口输入 **1** 并按 Enter，仅在当前用户目录安装组件。此步无需联网，不登记设备、不配对、不创建自启任务。联网后从开始菜单打开 **T3 Manager Offline**，按 Enter 继续通用接入。已联网时也可首次就按 Enter。组件从本机读取，缺失或校验失败时请用原 MSI 修复。管理台确认、隧道和在线模型仍需要网络。
+
+静默安装 MSI 只放置助手和压缩包。可在当前用户的 PowerShell 执行以下命令完成离线组件安装。
+
+~~~powershell
+& "$env:LOCALAPPDATA\T3 Manager Offline\connect.ps1" -ComponentsOnly
+~~~
+
+卸载离线助手会移除快捷方式和内置归档，保留已展开的组件、工作区和绑定。在线包和离线包可独立卸载。
+
+构建环境在在线版基础上增加 Python 3 和 curl。设置 PUBLIC_ORIGIN 后执行 scripts/windows-msi/build.sh x64 或 scripts/windows-msi/build.sh arm64。可设置 MSI_CACHE 指向按上游原始文件名保存四份归档的本地目录，此时缺包直接失败。两种构建方式都会核对项目锁定的 SHA-256。
+
 ### 安装与确认
 
 Windows 默认复制短命令。在普通 PowerShell 粘贴执行。PowerShell 直接读取同源 /win 引导脚本，无需预装 Node.js。快速邀请命令只在本机临时传入邀请码。若连接重置或下载失败，选择「下载失败？改用备用命令」并重新复制。备用命令由浏览器预取相同的引导内容，目标电脑无需先用系统网络组件连接管理台。通用命令和快速邀请都支持切换。

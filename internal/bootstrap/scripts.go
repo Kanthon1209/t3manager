@@ -10,10 +10,22 @@ import (
 	"strings"
 )
 
-//go:embed windows.ps1 win.ps1 install.sh install.ps1 provider.cjs cli-install.cjs client.cjs tm.cjs setup.cjs windows-runner.cjs windows-processes.ps1 assets.json
+//go:embed windows.ps1 node-online.ps1 win.ps1 install.sh install.ps1 provider.cjs cli-install.cjs client.cjs tm.cjs setup.cjs windows-runner.cjs windows-processes.ps1 assets.json
 var files embed.FS
 
 func render(origin, name, version string) string {
+	return renderWithBundle(origin, name, version, "")
+}
+
+// WindowsOfflineInstaller uses the MSI directory as the only archive source.
+func WindowsOfflineInstaller(origin, version, arch string) string {
+	if arch != "x64" && arch != "arm64" {
+		panic("invalid Windows architecture")
+	}
+	return renderWithBundle(origin, "install.ps1", version, arch)
+}
+
+func renderWithBundle(origin, name, version, arch string) string {
 	read := func(file string) string {
 		data, err := files.ReadFile(file)
 		if err != nil {
@@ -27,7 +39,19 @@ func render(origin, name, version string) string {
 		if name == "install.ps1" {
 			guard = "if (!$PSCommandPath -and $LASTEXITCODE) { throw 'Installer download failed.' }"
 		}
-		template = strings.NewReplacer("/*GUARD*/", guard, "/*ACTION*/", strings.TrimRight(template, "\r\n")).Replace(read("windows.ps1"))
+		nodeSource := strings.TrimRight(read("node-online.ps1"), "\r\n")
+		if arch != "" {
+			nodeSource = `        if ($target -ne 'win-` + arch + `') { throw 'Wrong MSI architecture. Download the package for your CPU.' };
+        if (!(Test-NodeVersion $runtime)) {
+            Write-Host 'Preparing private runtime...';
+            $zip = Join-Path $PSScriptRoot 'node.zip';`
+			template = strings.Replace(template, "& $runtime $entry", `& $runtime $entry --offline $PSScriptRoot $mode
+            if ($mode -eq 'components') {
+                if ($LASTEXITCODE -ne 0) { throw 'Offline installation failed.' }
+                return
+            }`, 1)
+		}
+		template = strings.NewReplacer("/*NODE_SOURCE*/", nodeSource, "/*GUARD*/", guard, "/*ACTION*/", strings.TrimRight(template, "\r\n")).Replace(read("windows.ps1"))
 	}
 	if name == "win.ps1" {
 		// Native curl pipes each line separately to Invoke-Expression.

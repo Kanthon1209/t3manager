@@ -6,11 +6,19 @@ mkdir -p dist
 out=$PWD/dist
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-version=$(go run ./scripts/windows-msi/render.go "$stage/connect.ps1")
+case "$*" in
+  "") variant=Setup; suffix="" ;;
+  x64|arm64) variant=Offline; suffix="-$1" ;;
+  *) echo "Usage: $0 [x64|arm64]" >&2; exit 2 ;;
+esac
+version=$(go run ./scripts/windows-msi/render.go "$stage/connect.ps1" "$@")
 GOOS=windows GOARCH=386 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -H windowsgui' -o "$stage/T3Manager.exe" ./scripts/windows-msi/launcher/main_windows.go
 cp scripts/windows-msi/setup.wxs "$stage/"
+if [[ $variant == Offline ]]; then
+  python3 scripts/windows-msi/offline.py "$1" "$stage"
+fi
 cd "$stage"
-file="T3-Manager-Setup-$version.msi"
+file="T3-Manager-$variant-$version$suffix.msi"
 wixl -D Version="$version" -o "$file" setup.wxs
 # Installed EXE (18), asynchronous without waiting (192). Run in the UI
 # sequence only, after the transaction succeeds. Never enroll on repair,

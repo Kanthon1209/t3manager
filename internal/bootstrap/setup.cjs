@@ -12,6 +12,7 @@ const mac = platform === 'darwin';
 const home = os.homedir();
 const root = path.join(home, '.t3-manager');
 const stage = __dirname;
+const offlineDir = win && process.argv[2] === '--offline' ? process.argv[3] : null;
 const config = path.join(root, 'frpc.toml');
 const invitation = process.env.T3_INVITE || '';
 delete process.env.T3_INVITE;
@@ -75,25 +76,31 @@ async function install(name, relative, expected, flag = '--version') {
   const local = fs.readdirSync(root).filter(d=>d===prefix || d.startsWith(prefix+'-repair-'))
     .map(d=>path.join(root,d,binary)).find(check);
   if (local) return local;
-  const system = spawnSync(win ? 'where.exe' : '/bin/sh',
-    win ? [program] : ['-c','command -v "$1"','sh',program], {encoding:'utf8',windowsHide:true});
-  if (system.status === 0) {
-    const match = system.stdout.trim().split(/\r?\n/).find(check);
-    if (match) return match;
+  if (!offlineDir) {
+    const system = spawnSync(win ? 'where.exe' : '/bin/sh',
+      win ? [program] : ['-c','command -v "$1"','sh',program], {encoding:'utf8',windowsHide:true});
+    if (system.status === 0) {
+      const match = system.stdout.trim().split(/\r?\n/).find(check);
+      if (match) return match;
+    }
   }
   console.log('Installing ' + name + '...');
   const archive = path.join(stage, path.basename(url));
-  let downloaded = false;
-  if (win) {
-    try {
-      await downloadTool(url,archive);
-      downloaded = true;
-    } catch {
-      console.log('Retrying with system curl...');
+  if (offlineDir) {
+    fs.copyFileSync(path.join(offlineDir,path.basename(url)), archive, fs.constants.COPYFILE_EXCL);
+  } else {
+    let downloaded = false;
+    if (win) {
+      try {
+        await downloadTool(url,archive);
+        downloaded = true;
+      } catch {
+        console.log('Retrying with system curl...');
+      }
     }
+    if (!downloaded) run('curl' + exe, ['-q','-fSL','--proto','=https','--proto-redir','=https','--retry','2',url,'-o',archive],
+        { stdio: 'inherit' });
   }
-  if (!downloaded) run('curl' + exe, ['-q','-fSL','--proto','=https','--proto-redir','=https','--retry','2',url,'-o',archive],
-      { stdio: 'inherit' });
   if (sha(fs.readFileSync(archive)) !== digest) throw Error(name + ' checksum mismatch');
   const dir = path.join(stage, name);
   fs.mkdirSync(dir);
@@ -406,6 +413,7 @@ async function startTunnel() {
 }
 
 async function main() {
+  if (offlineDir && process.argv[4] === 'components') return prepareTools();
   if (!process.stdin.isTTY || !process.stdout.isTTY)
     throw Error('请在交互式终端中运行接入命令。');
   if (!win) process.umask(0o077);

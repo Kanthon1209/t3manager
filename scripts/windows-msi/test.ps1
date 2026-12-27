@@ -2,8 +2,10 @@
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Use the Windows MSI CI job.' }
 $msi = (Get-Item 'dist\*.msi').FullName
-$folder = Join-Path $env:LOCALAPPDATA 'T3 Manager Setup'
-$link = Join-Path ([Environment]::GetFolderPath('Programs')) 'T3 Manager Setup.lnk'
+$offline = $msi -like '*-Offline-*'
+$name = if ($offline) { 'T3 Manager Offline' } else { 'T3 Manager Setup' }
+$folder = Join-Path $env:LOCALAPPDATA $name
+$link = Join-Path ([Environment]::GetFolderPath('Programs')) "$name.lnk"
 if ((Test-Path $folder) -or (Test-Path $link)) { throw 'Setup already present' }
 function Invoke-MsiOperation($mode) {
     $log = Join-Path $env:RUNNER_TEMP 'tm-msi.log'
@@ -22,8 +24,41 @@ try {
     if ($shortcut.TargetPath -ne $exe) { throw 'Incorrect Start menu target' }
     $script = Get-Content -Raw -LiteralPath $source
     [void][scriptblock]::Create($script)
-    if (!$script.Contains('https://console.example.org') -or !$script.Contains('T3 Manager Setup') -or $script.Contains('/*SETUP*/')) {
+    if (!$script.Contains('https://console.example.org') -or !$script.Contains($name) -or $script.Contains('/*SETUP*/')) {
         throw 'Missing rendered installer'
+    }
+    if ($offline) {
+        $profileDir = Join-Path $env:RUNNER_TEMP 'offline test user'
+        $original = $env:USERPROFILE
+        $root = Join-Path $profileDir '.t3-manager'
+        New-Item -Type Directory -Path $profileDir | Out-Null
+        $env:USERPROFILE = $profileDir
+        try {
+            $codex = (Get-Item "$folder\codex-*.tar.gz").FullName
+            Move-Item $codex "$codex.saved"
+            Set-Content -LiteralPath $codex -Value 'corrupt'
+            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $source -ComponentsOnly
+            if (!$LASTEXITCODE) { throw 'Corrupt archive accepted' }
+            Remove-Item $codex
+            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $source -ComponentsOnly
+            if (!$LASTEXITCODE) { throw 'Missing archive accepted' }
+            Move-Item "$codex.saved" $codex
+            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $source -ComponentsOnly
+            if ($LASTEXITCODE) { throw 'Offline installation failed' }
+            foreach ($pattern in 'node-*.exe','codex-*\bin\codex.exe','t3-*\t3.exe','frp-*\frpc.exe') {
+                if (!(Test-Path "$root\$pattern")) { throw "Missing $pattern" }
+            }
+            if ((Get-ChildItem -Force $root).Count -ne 4) { throw 'Offline installation left unexpected files' }
+            Set-Content "$root\managed.json" 'existing'
+            Set-Content "$root\frpc.toml" 'existing'
+            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $source -ComponentsOnly
+            if ($LASTEXITCODE -or (Get-Content "$root\managed.json") -ne 'existing' -or
+                (Get-Content "$root\frpc.toml") -ne 'existing') { throw 'Existing state was touched' }
+            Write-Host 'Offline install, archive errors and existing state verified.'
+        } finally {
+            $env:USERPROFILE = $original
+            Remove-Item -Recurse -Force -LiteralPath $profileDir
+        }
     }
     # Exercise native PowerShell startup with no network, credentials or registration.
     $result = Join-Path $folder 'console.txt'
@@ -56,7 +91,7 @@ function Get-SetupPrompt {
 if (Get-SetupPrompt) { throw 'Unattended installation launched enrollment' }
 $process = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qf /norestart" -PassThru
 try {
-    if (!$process.WaitForExit(40000)) { throw 'Interactive install did not finish' }
+    if (!$process.WaitForExit(180000)) { throw 'Interactive install did not finish' }
     if ($process.ExitCode) { throw "Interactive install failed with $($process.ExitCode)" }
     foreach ($n in 1..40) {
         if (Get-SetupPrompt) { break }
