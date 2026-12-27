@@ -44,6 +44,11 @@ def verify(origin, release, version):
         raise ValueError("Console scripts missing")
     for asset in assets:
         get(asset)
+    favicon = release / "web/favicon.svg"
+    if favicon.is_file():
+        if b'href="/favicon.svg"' not in page or get("/favicon.svg") != favicon.read_bytes():
+            raise ValueError("Unexpected console favicon")
+        print("Verified console favicon")
     if probes := os.environ.get("SITE_CHECKS"):
         for line in Path(probes).read_text().splitlines():
             if not line.strip() or line.startswith("#"):

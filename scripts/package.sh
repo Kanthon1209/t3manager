@@ -7,7 +7,7 @@ test -s apps/frontend/out/index.html
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 mkdir "$dir/web"
-cp -R apps/frontend/out/{index.html,icon.svg,_next} "$dir/web/"
+cp -R apps/frontend/out/{index.html,icon.svg,favicon.svg,_next} "$dir/web/"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=$version -X main.revision=$revision" -o "$dir/server" ./cmd/server
 test "$("$dir/server" version)" = "$version $revision"
 printf '%s\n' "$revision" > "$dir/REVISION"

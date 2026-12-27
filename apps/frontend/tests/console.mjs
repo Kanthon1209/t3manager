@@ -86,7 +86,7 @@ try {
       d.revision++;
       return route.fulfill({status: 204});
     }
-    if (path === "/" || path.startsWith("/_next/static/") || path === "/icon.svg") {
+    if (path === "/" || path.startsWith("/_next/static/") || path === "/icon.svg" || path === "/favicon.svg") {
       return route.fulfill({path: resolve("out", path === "/" ? "index.html" : path.slice(1))});
     }
     return route.fulfill({status: 404});
@@ -98,6 +98,11 @@ try {
   const fit = async () => assert.equal(await page.evaluate(() =>
     [document.documentElement, ...document.querySelectorAll("dialog[open]")].every(el => el.scrollWidth <= el.clientWidth + 1)), true);
   await page.goto(origin + "/#pair=" + code + "&computer=Desk&os=win32");
+  const favicon = page.locator('head link[rel="icon"][type="image/svg+xml"]');
+  assert.equal(await favicon.getAttribute("href"), "/favicon.svg");
+  const mark = await page.evaluate(async () => (await fetch("/favicon.svg")).text());
+  assert.match(mark, /<rect [^>]*fill="#000"/);
+  assert.match(mark, /<path [^>]*fill="#fff"/);
   await page.getByLabel("账号", {exact: true}).fill("admin");
   await page.getByLabel("密码", {exact: true}).fill("example");
   await click("登录");
