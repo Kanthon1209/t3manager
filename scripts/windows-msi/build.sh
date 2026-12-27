@@ -31,7 +31,7 @@ if [[ $variant == Offline ]]; then
   # InstallFiles, before InstallFinalize. Propagate failure on install/repair.
   msibuild "$file" \
     -q "INSERT INTO \`CustomAction\` (\`Action\`, \`Type\`, \`Source\`, \`Target\`) VALUES ('InstallComponentsOffline', 1042, 'Launcher', '--install-components')" \
-    -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Condition\`, \`Sequence\`) VALUES ('InstallComponentsOffline', 'NOT REMOVE AND (&Setup = 3)', 6500)"
+    -q "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Condition\`, \`Sequence\`) VALUES ('InstallComponentsOffline', 'NOT REMOVE AND (NOT Installed OR REINSTALL)', 6500)"
 fi
 mv "$file" "$out/"
 cd "$out"
